@@ -269,6 +269,33 @@ def category(cat, reports_dir=None, dashboards_dir=None):
                 "label": cat["label"], "iconIncluded": ""}}
 
 
+# R71 (METHOD-2026-11-05-129; MT-DM's request 4 of 16 November 2026): a spec's `home_crumb` is the words of the theme's
+# first crumb. Dx8TrimedaTheme draws its breadcrumb as `<ul class="breadcrumb"><li> <a href="<home>">` + the message
+# theme.universal.home ("Home") + `</a> ...` (wflow-core 9.0.7, Dx8TrimedaTheme.getBreadcrumb, javap -v constant #793),
+# and runs the theme's `js` property on every page (UniversalTheme.getJs). The script writes the words into that link,
+# whenever the page draws its crumb again; the link still leads where it led. A spec without the key writes `js` "" as
+# before, byte for byte.
+_HOME_CRUMB_JS = """(function () {
+  /* R71: the first crumb's words, the record's own */
+  var W = %s;
+  function crumb() {
+    var as = document.querySelectorAll("ul.breadcrumb > li:first-child > a");
+    for (var i = 0; i < as.length; i++) { if (as[i].textContent !== W) { as[i].textContent = W; } }
+  }
+  if (document.readyState === "loading") { document.addEventListener("DOMContentLoaded", crumb); } else { crumb(); }
+  try { new MutationObserver(crumb).observe(document.documentElement, {childList: true, subtree: true}); } catch (e) {}
+})();"""
+
+
+def home_crumb_js(words):
+    """R71: the theme's script that writes `words` as the first crumb, or "" where the spec names none."""
+    if words is None:
+        return ""
+    if not isinstance(words, str) or not words.strip() or "\n" in words or "\r" in words:
+        raise ValueError("a userview's home_crumb is one line of words, not %r" % (words,))
+    return _HOME_CRUMB_JS % json.dumps(words, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
+
+
 def build_userview(spec, reports_dir=None, dashboards_dir=None):
     uv = spec["userview"]
     uv_id, uv_name = uv["id"], uv["name"]
@@ -283,7 +310,7 @@ def build_userview(spec, reports_dir=None, dashboards_dir=None):
                 "userview_thumbnail": "", "userview_category": "",
                 "theme": {"className": "org.joget.apps.userview.lib.Dx8TrimedaTheme",
                           "properties": {"disablePwa": "true", "disablePush": "true",
-                                         "js": "", "css": ""}},
+                                         "js": home_crumb_js(uv.get("home_crumb")), "css": ""}},
                 "permission": {"className": "", "properties": {}},
                 "userviewName": uv_name}}}
 

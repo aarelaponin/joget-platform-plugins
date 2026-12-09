@@ -69,6 +69,10 @@ platform's default, only where the spec gives none, as before); and its `noRows`
 built into the datalist in place of the platform's "Nothing found to display." (see no_rows_style). A spec with neither
 is written exactly as 0.16.0 wrote it (test_gen_datalists_page_size_and_no_rows.py).
 
+0.18.0 (METHOD-2026-11-05-129, R71; MT-DM's request 16c of 18 November 2026): a column's formatter may be `kinded`, a
+column whose values are of several kinds, worded by the kind another column of the row declares (kinded_format). A spec
+without such a column is written exactly as 0.17.0 wrote it (test_gen_r71_the_crumb_and_a_kinded_column.py).
+
 Usage: gen_datalists.py <spec_dir> <out_dir>
 """
 import json
@@ -383,6 +387,60 @@ def file_format(fmt, name):
             "properties": {"script": script}}
 
 
+def kinded_format(fmt):
+    """0.18.0 (METHOD-2026-11-05-129, R71; MT-DM's request 16c): a column whose values are of several kinds - a state, a
+    person, words - worded by the kind the column `by` of the same row declares. The platform's own BeanShellFormatter
+    runs the script for each row (it binds `datalist`, `column`, `row` and `value`; jw-enterprise-plugins 9.0.7). The
+    script reads the kind from the row (DataListService.evaluateColumnValueFromRow, as file_format reads a row's
+    column). On a row whose kind is one of `person.when`, a value is a person's key: the script reads the record of the
+    person's form whose `keyColumn` holds it, through the platform's FormDataDao (`find(formDefId, tableName,
+    condition, params, sort, desc, start, rows)`, wflow-core 9.0.7), and draws its `wordsColumn`, or the value as stored
+    where none is found or the read fails. On any other row it draws the words `options` give the value, or the value
+    exactly as stored, never split. An empty value is drawn empty. Every value the spec names is written into the script
+    as a BeanShell string (_java_str). A spec without `by`, or with a person missing `when`, `formDefId`, `tableName`,
+    `keyColumn` or `wordsColumn`, is refused."""
+    by, person = fmt.get("by"), fmt.get("person") or {}
+    if not isinstance(by, str) or not PLAIN_NAME.match(by):
+        raise ValueError("a kinded column's `by` names the column of the row that declares the kind, not %r" % (by,))
+    for k in ("formDefId", "tableName", "keyColumn", "wordsColumn"):
+        if not isinstance(person.get(k), str) or not PLAIN_NAME.match(person[k]):
+            raise ValueError("a kinded column's person names its `%s`, a plain name, not %r" % (k, person.get(k)))
+    when = person.get("when")
+    if not isinstance(when, list) or not when or not all(isinstance(w, str) and w for w in when):
+        raise ValueError("a kinded column's person lists the kinds (`when`) on whose row the value is a person, not %r"
+                         % (when,))
+    key = person["keyColumn"]
+    cond = "WHERE e.id = ?" if key == "id" else "WHERE e.customProperties." + key + " = ?"
+    puts = "".join("w.put(%s,%s);" % (_java_str(str(o["value"])), _java_str(str(o["label"])))
+                   for o in fmt.get("options") or [])
+    script = (
+        'String v = (value==null)?"":value.toString();'
+        'if (v.equals("")) return "";'
+        'String k = "";'
+        'try {'
+        'Object ko = org.joget.apps.datalist.service.DataListService.evaluateColumnValueFromRow(row,' + _java_str(by) + ');'
+        'k = (ko==null)?"":ko.toString();'
+        '} catch (Exception x) {}'
+        'java.util.Set ps = new java.util.HashSet();' + "".join("ps.add(%s);" % _java_str(w) for w in when) +
+        'if (ps.contains(k)) {'
+        'try {'
+        'org.joget.apps.form.dao.FormDataDao d = (org.joget.apps.form.dao.FormDataDao) '
+        'org.joget.apps.app.service.AppUtil.getApplicationContext().getBean("formDataDao");'
+        'org.joget.apps.form.model.FormRowSet rs = d.find(' + _java_str(person["formDefId"]) + ',' +
+        _java_str(person["tableName"]) + ',' + _java_str(cond) + ', new Object[]{v}, null, null, null, null);'
+        'if (rs != null && !rs.isEmpty()) {'
+        'Object n = ((org.joget.apps.form.model.FormRow) rs.get(0)).getProperty(' + _java_str(person["wordsColumn"]) + ');'
+        'if (n != null && !n.toString().trim().equals("")) return n.toString();'
+        '}'
+        '} catch (Exception x) {}'
+        'return v;'
+        '}'
+        'java.util.Map w = new java.util.HashMap();' + puts +
+        'return w.containsKey(v) ? (String) w.get(v) : v;')
+    return {"className": "org.joget.plugin.enterprise.BeanShellFormatter",
+            "properties": {"script": script}}
+
+
 def col(idx, name, label, fmt=None, action=None, render_html=False):
     """Full canonical column shape — ALWAYS sortable; label cleaned of provenance leaks."""
     return {"name": name, "id": f"column_{idx}", "label": clean_label(label), "hidden": "false",
@@ -589,6 +647,9 @@ def main():
                     cols.append(col(i, c["id"], c["label"], date_format(fmt), action))
                 elif fmt and fmt.get("type") == "currency":
                     cols.append(col(i, c["id"], c["label"], currency_format(fmt), action))
+                elif fmt and fmt.get("type") == "kinded":
+                    # 0.18.0 (R71): a column of several kinds, worded by the kind the row declares (kinded_format)
+                    cols.append(col(i, c["id"], c["label"], kinded_format(fmt), action))
                 elif fmt and fmt.get("type") == "file":
                     # 0.16.0 (R53): a stored file's name drawn as the link that opens it (file_format), as HTML
                     cols.append(col(i, c["id"], c["label"], file_format(fmt, c["id"]), action, render_html=True))
