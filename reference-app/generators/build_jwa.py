@@ -90,6 +90,22 @@ def main():
         fragment = open(f"{wf_dir}/packageDefinition.fragment.xml").read()
         pkg_list = f"   <packageDefinitionList>\n{fragment}\n   </packageDefinitionList>"
 
+    # METHOD-2026-11-05-151 (R82; MT-DM's request 22, item 6): the app's environment variables, where the build
+    # carries them (environment_variables.json, written by the kit's build_app from the model's reference counters):
+    # each a counter of the platform's id generator, its value the last number taken. None: the list stays empty.
+    env_list, envs = "   <environmentVariableList/>", []
+    env_path = os.path.join(gen, "environment_variables.json")
+    if os.path.exists(env_path):
+        envs = json.load(open(env_path, encoding="utf-8")) or []
+    if envs:
+        env_list = "   <environmentVariableList>\n" + "\n".join(f"""      <environmentVariable>
+         <id>{esc(str(e['id']))}</id>
+         <appId>{app_id}</appId>
+         <appVersion>1</appVersion>
+         <value>{esc(str(e.get('value', '')))}</value>
+         <remarks>{esc(str(e.get('remarks', '')))}</remarks>
+      </environmentVariable>""" for e in envs) + "\n   </environmentVariableList>"
+
     xml = f"""<appDefinition>
    <id>{app_id}</id>
    <version>1</version>
@@ -108,7 +124,7 @@ def main():
    <builderDefinitionList>
 {builder}
    </builderDefinitionList>
-   <environmentVariableList/>
+{env_list}
    <pluginDefaultPropertiesList/>
    <resourceList/>
 </appDefinition>
@@ -118,7 +134,7 @@ def main():
         if xpdl:
             z.writestr("package.xpdl", xpdl)
     print(f"JWA built: {out} ({len(forms)} forms, {len(datalists)} datalists, "
-          f"{len(userviews)} userviews, workflow={'yes' if xpdl else 'no'}; "
+          f"{len(userviews)} userviews, workflow={'yes' if xpdl else 'no'}, environment variables {len(envs)}; "
           f"xml {len(xml)} bytes)")
 
 

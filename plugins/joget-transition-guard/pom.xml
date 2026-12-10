@@ -67,8 +67,36 @@
          <attribute> before today and not before today, against the day of the move's own reading of the clock, in its zone;
          and MoveRefusal's `requires`, the move's requirement judged before the save as the root guard judges it, writing
          the refusal's history rows with who asked. A minor step: one validator key added (requires), and nothing a
-         configuration without the new term, comparison or key says reads otherwise. -->
-    <version>1.12.0</version>
+         configuration without the new term, comparison or key says reads otherwise.
+         1.13.0 (METHOD-2026-11-05-133, R75; MT-DM's wave 14, item 6, and request 18): in the condition of a term none(...)
+         or some(...), a comparison of two attributes - <attribute> <eq|ne|gt|lt|ge|le> this.<attribute>, an attribute of
+         the record moved, or <attribute> <op> <attribute>, a second attribute of the same row - judged on each row the rest
+         of the condition finds, numbers as numbers and an empty side as nought, eq and ne of words as words, an ordered
+         comparison of a side that is no number refusing the move; MoveRefusal says it in words. A minor step, as 1.11.0's:
+         no configuration key added, and nothing a configuration without such a comparison says reads otherwise.
+         1.14.0 (METHOD-2026-11-05-145, R80; MT-DM's request 21): a move made on the record's own form, with no act, takes
+         the reason the caller gives - the property reason, else the line of reasons naming the move (move>words), which
+         the kit writes from a system move's run_reason - where an act's field gave it before; and a comparison of an
+         attribute with a number (<attribute> <eq|ne|gt|lt|ge|le> <number>) is read as numbers and never as words, in a
+         term over the record moved and inside none(...) and some(...) alike, a value that is no number refusing the move;
+         a guard of several terms over the record alone is read term by term. A minor step: two optional keys added
+         (reason, reasons); a configuration without them, and without such a comparison, reads as before, but for a term
+         over the record moved comparing a value that is no number with a number, which is now refused by name.
+         1.15.0 (METHOD-2026-11-05-185, R99; MT-DM's request 28 of 8 December 2026, item 1): MoveRefusal fills a
+         refusal's words with the words of a code - a lifecycle's state, a value of a list, read from the list's own
+         table where the administration maintains it - where the kit gives it `words`, and reads the row that breaks a
+         term none(...) in a stated order, the first by the attribute the kit gives it as `firstBy`. A minor step: two
+         optional validator keys added (words, firstBy), and a configuration without them is judged and filled exactly
+         as before.
+         1.16.0 (METHOD-2026-11-05-215, R114; MT-DM's request 17, UC-DM-03 8a): a related line's comparison
+         <attribute> = this:<ref>[.<ref>...].<attribute>, which the kit writes since R76, is read: before the move is made
+         the chain is followed hop by hop from the record moved, each reference through its line of the new key
+         `references` (<entity>.<ref>><entity it names>><its key, empty for the row id>) and the place `records` gives,
+         and the last attribute of the record reached is the value compared; a hop that is not told of, finds no record or
+         more than one, or reaches an empty value refuses the move by name, and nothing of it is written. A minor step:
+         one optional key added; a configuration without a chain reads exactly as before, and a line with one, which was
+         left unwritten as unparseable, is now written or refuses the move. -->
+    <version>1.16.0</version>
     <packaging>bundle</packaging>
     <name>joget-transition-guard</name>
     <description>Generic config-driven lifecycle transition guard (form post-processor -> StatusManager).</description>

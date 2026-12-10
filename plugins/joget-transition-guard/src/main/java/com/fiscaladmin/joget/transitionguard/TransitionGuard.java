@@ -97,6 +97,46 @@ import com.fiscaladmin.joget.statusmanager.StatusManager;
  * {@code today} writes; a {@code related} line's condition reads the same day. An expression with neither, and a
  * condition with no comparison with today, are read exactly as before.
  *
+ * <p><b>Two attributes compared</b> (1.13.0; METHOD-2026-11-05-133, R75; MT-DM's wave 14, item 6, and request 18). In
+ * the condition of a term {@code none(...)} or {@code some(...)} a comparison may also set an attribute of the other
+ * record's row against an attribute of the record moved, {@code <attribute> <eq|ne|gt|lt|ge|le> this.<attribute>}, or
+ * against a second attribute of the same row, {@code <attribute> <op> <attribute>} ({@link #PAIR}). The rest of the
+ * condition finds the rows, as a count would count them, and each row found is judged by every such comparison
+ * ({@link #meets}): both sides are read as numbers where both are numbers, an empty side counting as nought, as a term
+ * over the record moved reads one; otherwise {@code eq} and {@code ne} compare the words, and an ordered comparison of a
+ * side that is no number cannot be read, so the move is refused. The record moved is read as for a term over its own
+ * facts. A condition with no such comparison is read and counted exactly as before; a {@code related} line's condition
+ * reads none, and a line holding one is not written.
+ *
+ * <p><b>A reason from the caller, and amounts compared</b> (1.14.0; METHOD-2026-11-05-145, R80; MT-DM's request 21).
+ * A move made on the record's own form has no act to read its reason from. There the guard reads the reason the caller
+ * gives ({@link #callerReason}): its property {@code reason}, the words a run hands it with the move, else the line of
+ * {@code reasons} that names the move ({@code move>words}, one line each), which the kit writes from a system move's
+ * {@code run_reason}. That reason is the move's as an act's field is: a history entry's or an alert's column of source
+ * {@code reason}, the merge field {@code {reason}}, and the status event's words. Where an act is given, its field
+ * ({@code reasonField}) governs as before and neither property is read; where neither gives a reason, the rows are
+ * written with the reason empty, as before, and the guard's log names the move. A comparison of an attribute with a
+ * number, {@code <attribute> <eq|ne|gt|lt|ge|le> <number>} - a number as {@link #NUMBER} writes one, an optional minus,
+ * digits and a decimal part - is read as numbers and never as words ({@link #amount}): in a term over the record moved,
+ * and in the condition of {@code none(...)} or {@code some(...)} over each row the rest of the condition finds
+ * ({@link #AMOUNT}). An empty value counts as nought, and a value that is no number refuses the move by name. A term
+ * over the record moved with a word where the number stands is read exactly as before, and so is {@code = <word>} in a
+ * condition. A guard of several terms over the record moved alone is read term by term ({@link #evalGuard}), as a guard
+ * with a term over another record's rows always was.
+ *
+ * <p><b>A value taken through a chain of references</b> (1.16.0; METHOD-2026-11-05-215, R114; MT-DM's request 17,
+ * UC-DM-03 8a). A comparison of a {@code related} line's condition may be {@code <attribute> =
+ * this:<ref>[.<ref>...].<attribute>}, as the kit writes it since R76 ({@link #CHAIN}): MT-DM's
+ * {@code tin = this:debt_case.tin} marks the contact preference of the taxpayer of the notice's debt case. Before the
+ * move is made, the guard reads the chain hop by hop ({@link #readChain}): from the record moved, each reference's
+ * value names a record of the entity its line of {@code references} gives ({@code <entity>.<ref>><entity it
+ * names>><its key>}, the key empty where the reference holds the row id), found through that entity's line of
+ * {@code records}, one record and never none or two; the last attribute of the record reached is the value compared.
+ * Where a hop is not told of, finds no record or more than one, cannot be read, or reaches an empty value, the move is
+ * refused by name ({@code REJECTED: the move sets <entity> where <comparison>, and hop <n> ...}) and nothing of it is
+ * written: not the record, not a related row. A related line without a chain, a guard's term, and a move whose
+ * related lines hold none, are read exactly as before; a chain in a guard's term is still not read.
+ *
  * <p><b>A move withheld from its requester, and the name a move writes</b> (1.6.0;
  * METHOD-2026-10-16-01, construct 2). A line of {@code withheld} ({@code action>attribute}) names
  * the record's attribute holding who asked for it: the guard refuses the move to that person,
@@ -122,6 +162,7 @@ import com.fiscaladmin.joget.statusmanager.StatusManager;
  * followed by a notify line
  * <br>records format, one line each: {@code entity>form>table}
  * <br>related format, one line each: {@code action>entity>condition>column=moment|today|'word',...}
+ * <br>references format, one line each (1.16.0): {@code entity.attribute>entity it names>its key, or empty for the row id}
  * <br>templates format, one line: {@code form>table>nameColumn>contentColumn} (1.8.0), or, for templates kept
  * in versions, {@code form>table>nameColumn>contentColumn>fromColumn>toColumn}, {@code toColumn} possibly empty
  * <br>a source is {@code record}, {@code attr:<attribute of the record moved>}, {@code moment},
@@ -229,7 +270,7 @@ public class TransitionGuard extends DefaultApplicationPlugin {
     }
 
     public String getName() { return "Lifecycle Transition Guard"; }
-    public String getVersion() { return "1.12.0"; }
+    public String getVersion() { return "1.16.0"; }
     public String getDescription() { return "Drives StatusManager transitions from a form action (generated from the L1 model)."; }
     public String getLabel() { return "Lifecycle Transition Guard"; }
     public String getClassName() { return getClass().getName(); }
@@ -361,6 +402,11 @@ public class TransitionGuard extends DefaultApplicationPlugin {
         final RowStamp stamp;
         /** The words a refused move was said in on the page (1.7.0), or null where none were. */
         final String words;
+        /**
+         * The values the chains of references of the move's {@code related} lines reached, read before the move was made
+         * (1.16.0; {@link #readChains}), keyed by the chain without its mark; empty where the move read none.
+         */
+        Map<String, String> chains = Collections.<String, String>emptyMap();
         Move(String result, boolean applied, boolean refused, String from, String to, String reason,
              RowStamp stamp) {
             this(result, applied, refused, from, to, reason, stamp, null);
@@ -642,13 +688,20 @@ public class TransitionGuard extends DefaultApplicationPlugin {
         String startProc = hit[3];
         String current = nz(row.getProperty(statusField));
         String reasonField = str(properties, "reasonField");
-        String reason = act == null || reasonField.isEmpty() ? "" : nz(act.getProperty(reasonField)).trim();
+        // 1.14.0 (METHOD-2026-11-05-145, R80): where no act is given, the reason the caller gives
+        String reason = act != null ? (reasonField.isEmpty() ? "" : nz(act.getProperty(reasonField)).trim())
+                : callerReason(properties, action);
+        if (act == null && reason.isEmpty())
+            LogUtil.info(CN, entity + " " + recordId + " action=" + action + ": no reason given - the move is made on "
+                    + "the record's own form and the caller gives none (reason, reasons); its rows are written with the "
+                    + "reason empty");
 
         String result;
         boolean applied = false;
         boolean refused = false;
         RowStamp stamp = stampFor(properties);        // 1.9.0: the one reading of the clock for this move; 1.11.0: or the moment handed in
         LocalDateTime at = stamp.at;
+        Map<String, String> chains = new HashMap<String, String>();     // 1.16.0: the values the chains reached
         try {
             if ("true".equalsIgnoreCase(str(properties, "checkRoles"))) {
                 String scope = sm.resolveScope(entity, Collections.<String>emptyList());
@@ -670,6 +723,11 @@ public class TransitionGuard extends DefaultApplicationPlugin {
                     : evalGuard(guardExpr, row, recordId, properties, dao, at.toLocalDate().toString());
             if (guardFail != null)
                 throw new InvalidTransitionException(current, target, guardFail);
+            // 1.16.0 (METHOD-2026-11-05-215, R114): the chains of references of the move's related lines, read hop by
+            // hop before the move is made; a hop that finds no record refuses the move by name, and nothing is written
+            String chainFail = readChains(properties, dao, entity, row, action, chains);
+            if (chainFail != null)
+                throw new InvalidTransitionException(current, target, chainFail);
             sm.apply(entity, row, statusField, recordId, target,
                     Collections.<String>emptyList(), actor, reason.isEmpty() ? action : action + ": " + reason,
                     stamp.instant);               // 1.10.0: the status event is this move's reading too
@@ -709,7 +767,9 @@ public class TransitionGuard extends DefaultApplicationPlugin {
             result = "ERROR: " + e.getMessage();
             LogUtil.error(CN, e, "transition failed for " + entity + " " + recordId);
         }
-        return new Move(result, applied, refused, current, nz(row.getProperty(statusField)), reason, stamp);
+        Move made = new Move(result, applied, refused, current, nz(row.getProperty(statusField)), reason, stamp);
+        made.chains = chains;                         // 1.16.0: read by writeRelated after an applied move
+        return made;
     }
 
     /**
@@ -809,6 +869,15 @@ public class TransitionGuard extends DefaultApplicationPlugin {
         if (p.length != 3) return "guard unparseable: '" + expr + "'";
         String attr = p[0], op = p[1], lit = p[2];
         String raw = nz(row.getProperty(attr)).trim();
+        if (NUMBER.matcher(lit).matches()) {           // 1.14.0: a number, read as numbers and never as words
+            if (!OPERATORS.contains(op)) return "guard unknown operator: '" + op + "'";
+            Boolean ok = amount(raw, op, lit);
+            if (ok == null)
+                return "guard '" + expr.trim() + "' cannot be compared as numbers: " + attr + " holds '" + raw
+                        + "', no number";
+            return ok ? null : "guard failed: " + expr + " (actual " + attr + "="
+                    + (raw.isEmpty() ? "<empty>" : raw) + ")";
+        }
         Double a = num(raw.isEmpty() ? "0" : raw), b = num(lit);
         boolean pass;
         if (a != null && b != null) {
@@ -847,9 +916,47 @@ public class TransitionGuard extends DefaultApplicationPlugin {
             + "|(in|not in) \\(([^()]*)\\)|(is null|is not null)|(before today|not before today))$");
 
     /**
-     * A move's guard: one or more terms joined by {@code and}. An expression with no
-     * {@code none(...)} term is one term over the record, read exactly as before; otherwise each
-     * term is asked in turn, and the first that fails refuses the move.
+     * A comparison of two attributes in a condition (1.13.0; METHOD-2026-11-05-133, R75): group 1 the attribute of the
+     * other record's row, 2 the operator, 3 {@code this.} where the other side is the record moved's, 4 the other side's
+     * attribute. The same expression as the kit's {@code _PAIR} (tools/project_forms.py). Read by
+     * {@link #condition(String, String, String, List, List)}, judged by {@link #meets}.
+     */
+    static final Pattern PAIR = Pattern.compile("^([a-z][a-z0-9_]*) (eq|ne|gt|lt|ge|le) (this\\.)?([a-z][a-z0-9_]*)$");
+
+    /**
+     * A number as the grammar writes one (1.14.0; METHOD-2026-11-05-145, R80): an optional minus, digits, and a decimal
+     * part. The same expression as the kit's {@code _NUMERAL} (tools/project_forms.py); {@code 1e3}, {@code .5} and
+     * {@code 1,000} are words.
+     */
+    static final Pattern NUMBER = Pattern.compile("^-?[0-9]+(\\.[0-9]+)?$");
+
+    /**
+     * A comparison of an attribute with a number in a condition (1.14.0; METHOD-2026-11-05-145, R80): group 1 the
+     * attribute of the other record's row, 2 the operator, 3 the number. The same expression as the kit's
+     * {@code _AMOUNT} (tools/project_forms.py). Read by {@link #condition(String, String, String, List, List)} before
+     * {@link #PAIR}, kept as {@code [attribute, operator, AMOUNT_MARK, number]} and judged by {@link #meets} through
+     * {@link #amount}.
+     */
+    static final Pattern AMOUNT = Pattern.compile("^([a-z][a-z0-9_]*) (eq|ne|gt|lt|ge|le) (-?[0-9]+(?:\\.[0-9]+)?)$");
+
+    /** The mark of a comparison with a number among a condition's comparisons (1.14.0): never {@code this.} or "". */
+    static final String AMOUNT_MARK = "#";
+
+    /**
+     * A value taken through a chain of references in a {@code related} line's condition (1.16.0; METHOD-2026-11-05-215,
+     * R114; MT-DM's request 17): {@code <attribute> = this:<ref>[.<ref>...].<attribute>}, group 1 the attribute of the
+     * related record's row, group 2 the chain without its mark, {@code debt_case.tin}. The kit writes it so
+     * ({@code CHAIN_MARK} and {@code _related_sets}, tools/project_forms.py, R76): {@code this:} for {@code this.}, so
+     * that no reader takes it for a fixed word. Compared with {@code =} only; read hop by hop ({@link #readChain}) before
+     * the move is applied, and its value given to {@link #condition(String, String, String, List, List, Map)}.
+     */
+    static final Pattern CHAIN = Pattern.compile("^([A-Za-z0-9_]+) = this:([a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)+)$");
+
+    /**
+     * A move's guard: one or more terms joined by {@code and}. An expression of one term over the record is read
+     * exactly as before; otherwise each term is asked in turn, and the first that fails refuses the move (1.14.0: a
+     * guard of several terms over the record alone, which was read before as one term, its first two words and the
+     * rest, is read term by term).
      */
     String evalGuard(String expr, FormRow row, String recordId, Map properties, FormDataDao dao) {
         return evalGuard(expr, row, recordId, properties, dao, null);
@@ -863,7 +970,8 @@ public class TransitionGuard extends DefaultApplicationPlugin {
         List<String> terms = andTerms(expr);
         boolean counts = false;
         for (String t : terms) counts |= isOther(t);
-        if (!counts) return evalTerm(expr, row);
+        // 1.14.0: one term over the record moved is read exactly as before; several are read term by term
+        if (!counts && terms.size() <= 1) return evalTerm(expr, row);
         for (String t : terms) {
             String fail = isOther(t) ? evalOther(t, row, recordId, properties, dao, today)
                                      : evalTerm(t, row);
@@ -902,11 +1010,27 @@ public class TransitionGuard extends DefaultApplicationPlugin {
         if (self.isEmpty())
             return "guard '" + term + "': the record has no " + str(properties, "thisKey") + " to compare";
         List<Object> params = new ArrayList<Object>();
-        String cond = condition(m.group(3), self, today, params);
+        List<String[]> pairs = new ArrayList<String[]>();          // 1.13.0: the comparisons of two attributes
+        String cond = condition(m.group(3), self, today, params, pairs);
         if (cond == null) return "guard unparseable: '" + term + "'";
         Long n;
         try {
-            n = dao.count(place[0], place[1], cond, params.toArray());
+            if (pairs.isEmpty()) {
+                n = dao.count(place[0], place[1], cond, params.toArray());
+            } else {
+                // 1.13.0: the rows the rest of the condition finds, each judged by the comparisons of two attributes
+                FormRowSet rows = dao.find(place[0], place[1], cond, params.toArray(), null, null, null, null);
+                if (rows == null) return "guard '" + term + "' could not be counted";
+                long k = 0L;
+                for (FormRow r : rows) {
+                    Boolean ok = meets(pairs, r, row);
+                    if (ok == null)
+                        return "guard '" + term + "': a row of " + other + " cannot be compared as the term asks ("
+                                + unread(pairs, r, row) + ")";
+                    if (ok) k++;
+                }
+                n = k;
+            }
         } catch (Exception e) {       // REFUSE, not pass: a guard that cannot be asked has not held
             LogUtil.error(CN, e, "guard count failed on '" + place[1] + "' — refusing");
             return "guard '" + term + "' could not be counted: " + e.getMessage();
@@ -936,7 +1060,8 @@ public class TransitionGuard extends DefaultApplicationPlugin {
                 if (self.isEmpty())
                     throw new IllegalStateException("the record has no " + str(properties, "thisKey"));
                 List<Object> params = new ArrayList<Object>();
-                String cond = condition(p[2].trim(), self, m.at.toLocalDate().toString(), params);   // 1.12.0
+                // 1.12.0: the move's day; 1.16.0: the values the move's chains reached, read before it was applied
+                String cond = condition(p[2].trim(), self, m.at.toLocalDate().toString(), params, null, m.chains);
                 if (cond == null) throw new IllegalStateException("unparseable: '" + p[2] + "'");
                 FormRowSet rows = dao.find(place[0], place[1], cond, params.toArray(),
                         null, null, null, null);
@@ -982,6 +1107,96 @@ public class TransitionGuard extends DefaultApplicationPlugin {
         return null;
     }
 
+    /**
+     * What a reference of a record names (1.16.0; METHOD-2026-11-05-215, R114), from its line of {@code references}
+     * ({@code <entity>.<attribute>><entity it names>><that entity's key>}, the key empty where the reference holds the
+     * row id): {@code [entity named, key]}, or null where no well-formed line names it.
+     */
+    static String[] reference(Map properties, String entity, String attribute) {
+        for (String line : str(properties, "references").split("\n")) {
+            String[] p = line.trim().split(">", -1);
+            if (p.length == 3 && (entity + "." + attribute).equals(p[0].trim())
+                    && p[1].trim().matches("[A-Za-z0-9_]+") && p[2].trim().matches("[A-Za-z0-9_]*"))
+                return new String[]{p[1].trim(), p[2].trim()};
+        }
+        return null;
+    }
+
+    /**
+     * Every chain of references in the {@code related} lines that name the move, read hop by hop from the record moved
+     * ({@link #readChain}), into {@code into}, keyed by the chain without its mark (1.16.0; METHOD-2026-11-05-215, R114).
+     * Null where each was read; else why the first was not, in words that name the related record, the comparison and
+     * the hop - the move is then refused, and nothing of it is written.
+     */
+    static String readChains(Map properties, FormDataDao dao, String entity, FormRow record, String action,
+                             Map<String, String> into) {
+        for (String line : str(properties, "related").split("\n")) {
+            String[] p = line.trim().split(">", -1);
+            if (p.length != 4 || !action.equals(p[0].trim())) continue;
+            for (String part : andTerms(p[2].trim())) {
+                Matcher c = CHAIN.matcher(part);
+                if (!c.matches() || into.containsKey(c.group(2))) continue;
+                String[] got = new String[1];
+                String fail = readChain(properties, dao, entity, record, c.group(2), got);
+                if (fail != null)
+                    return "the move sets " + p[1].trim() + " where " + part + ", and " + fail
+                            + " - the move is not made and nothing is written";
+                into.put(c.group(2), got[0]);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * One chain of references, {@code <ref>[.<ref>...].<attribute>}, read hop by hop (1.16.0; METHOD-2026-11-05-215,
+     * R114): from the record moved, of {@code entity}, each reference's value names a record of the entity its line of
+     * {@code references} gives, found through that entity's line of {@code records} by its key (its row id where the
+     * key is empty) - one record, never none or two; the last hop's attribute, of the record the chain reached, is the
+     * value, put in {@code value[0]}. Null where the chain was read; else why not, naming the hop: a reference the guard
+     * is not told of, a record it is not told where to find, an empty reference, no record or more than one, a record
+     * that could not be read, or an empty last attribute. Nothing is written here.
+     */
+    static String readChain(Map properties, FormDataDao dao, String entity, FormRow record, String chain,
+                            String[] value) {
+        String[] hops = chain.split("\\.");
+        FormRow here = record;
+        String at = entity;
+        for (int n = 1; n <= hops.length; n++) {
+            String name = hops[n - 1];
+            String hop = "hop " + n + " of this:" + chain + " (" + at + "." + name + ")";
+            String v = here == null ? "" : nz(here.getProperty(name)).trim();
+            if (n == hops.length) {
+                if (v.isEmpty()) return hop + " reaches a " + at + " record whose " + name + " is empty";
+                value[0] = v;
+                return null;
+            }
+            String[] ref = reference(properties, at, name);
+            if (ref == null) return hop + ": the guard is not told what record " + at + "." + name + " names (references)";
+            String[] place = record(properties, ref[0]);
+            if (place == null) return hop + ": the guard is not told where '" + ref[0] + "' is kept (records)";
+            if (v.isEmpty()) return hop + ": the " + at + " record's " + name + " is empty, so it names no " + ref[0] + " record";
+            FormRowSet found;
+            try {
+                if (ref[1].isEmpty() || "id".equals(ref[1])) {
+                    FormRow r = dao.load(place[0], place[1], v);
+                    found = new FormRowSet();
+                    if (r != null) found.add(r);
+                } else {
+                    found = dao.find(place[0], place[1], "WHERE e.customProperties." + ref[1] + " = ?1",
+                            new Object[]{v}, null, Boolean.FALSE, 0, 2);
+                }
+            } catch (Exception e) {
+                LogUtil.error(CN, e, hop + ": the " + ref[0] + " record '" + v + "' could not be read");
+                return hop + ": the " + ref[0] + " record '" + v + "' could not be read: " + e.getMessage();
+            }
+            if (found == null || found.isEmpty()) return hop + " finds no " + ref[0] + " record '" + v + "'";
+            if (found.size() > 1) return hop + " finds more than one " + ref[0] + " record '" + v + "'";
+            here = found.get(0);
+            at = ref[0];
+        }
+        return "this:" + chain + " names no attribute";          // not reached: CHAIN admits two names at least
+    }
+
     /** What {@code this} stands for: the record's {@code thisKey} attribute, or its row id. */
     static String thisValue(Map properties, FormRow row, String recordId) {
         String k = str(properties, "thisKey");
@@ -1003,11 +1218,53 @@ public class TransitionGuard extends DefaultApplicationPlugin {
      * is empty. Where {@code today} is null or empty such a comparison cannot be read, and the condition is null.
      */
     static String condition(String cond, String self, String today, List<Object> params) {
+        return condition(cond, self, today, params, null);
+    }
+
+    /**
+     * The condition as above (1.13.0; METHOD-2026-11-05-133, R75), with {@code pairs} given: each comparison of two
+     * attributes ({@link #PAIR}) is left out of the HQL and added to {@code pairs} as {@code [attribute, operator, "this."
+     * or "", attribute]}, to be judged on each row found ({@link #meets}); a condition of such comparisons alone is the
+     * empty string, every row of the record. Where {@code pairs} is null, as for a {@code related} line, such a
+     * comparison cannot be read and the condition is null. A condition without one is written exactly as before.
+     */
+    static String condition(String cond, String self, String today, List<Object> params, List<String[]> pairs) {
+        return condition(cond, self, today, params, pairs, null);
+    }
+
+    /**
+     * The condition as above (1.16.0; METHOD-2026-11-05-215, R114), with {@code chains} the values the move's chains of
+     * references reached ({@link #readChains}), keyed by the chain without its mark: a comparison {@link #CHAIN} is
+     * written as {@code <column> = ?n} with the value its chain reached. Where {@code chains} is null or does not hold
+     * the chain, as for a guard's term or a chain not read, the condition cannot be read and is null, as before. A
+     * condition without a chain is written exactly as before.
+     */
+    static String condition(String cond, String self, String today, List<Object> params, List<String[]> pairs,
+                            Map<String, String> chains) {
         StringBuilder sb = new StringBuilder("WHERE ");
         boolean first = true;
         for (String part : andTerms(cond)) {
             Matcher m = CMP.matcher(part);
-            if (!m.matches()) return null;
+            Matcher ch = m.matches() ? null : CHAIN.matcher(part);
+            if (ch != null && ch.matches()) {                       // 1.16.0: a value reached through a chain
+                if (chains == null || !chains.containsKey(ch.group(2))) return null;
+                params.add(chains.get(ch.group(2)));
+                sb.append(first ? "" : " AND ").append("e.customProperties.").append(ch.group(1))
+                        .append(" = ?").append(params.size());
+                first = false;
+                continue;
+            }
+            if (!m.matches()) {
+                Matcher n = pairs == null ? null : AMOUNT.matcher(part);    // 1.14.0: an attribute and a number
+                if (n != null && n.matches()) {
+                    pairs.add(new String[]{n.group(1), n.group(2), AMOUNT_MARK, n.group(3)});
+                    continue;
+                }
+                Matcher q = pairs == null ? null : PAIR.matcher(part);
+                if (q == null || !q.matches()) return null;
+                pairs.add(new String[]{q.group(1), q.group(2), q.group(3) == null ? "" : q.group(3), q.group(4)});
+                continue;
+            }
             String col = "e.customProperties." + m.group(1);
             String c;
             if (m.group(2) != null) {
@@ -1039,8 +1296,116 @@ public class TransitionGuard extends DefaultApplicationPlugin {
             sb.append(first ? "" : " AND ").append(c);
             first = false;
         }
-        return first ? null : sb.toString();
+        if (first) return pairs != null && !pairs.isEmpty() ? "" : null;    // 1.13.0: comparisons of two attributes alone
+        return sb.toString();
     }
+
+    /**
+     * Whether a row of the other record meets every comparison of two attributes (1.13.0): {@code true} or
+     * {@code false}, or null where one cannot be read ({@link #compare}).
+     */
+    static Boolean meets(List<String[]> pairs, FormRow other, FormRow moved) {
+        for (String[] p : pairs) {
+            Boolean ok = AMOUNT_MARK.equals(p[2]) ? amount(side(other, p[0]), p[1], p[3])      // 1.14.0
+                    : compare(side(other, p[0]), p[1], side(p[2].isEmpty() ? other : moved, p[3]));
+            if (ok == null) return null;
+            if (!ok) return false;
+        }
+        return true;
+    }
+
+    /** The first comparison of two attributes a row cannot be judged by, as written with its values (1.13.0). */
+    static String unread(List<String[]> pairs, FormRow other, FormRow moved) {
+        for (String[] p : pairs) {
+            if (AMOUNT_MARK.equals(p[2])) {                         // 1.14.0: an attribute and a number
+                String v = side(other, p[0]);
+                if (amount(v, p[1], p[3]) == null) return p[0] + " '" + v + "' " + p[1] + " " + p[3] + ", no number";
+                continue;
+            }
+            String a = side(other, p[0]), b = side(p[2].isEmpty() ? other : moved, p[3]);
+            if (compare(a, p[1], b) == null)
+                return p[0] + " '" + a + "' " + p[1] + " " + p[2] + p[3] + " '" + b + "'";
+        }
+        return "";
+    }
+
+    private static String side(FormRow r, String attr) { return r == null ? "" : nz(r.getProperty(attr)).trim(); }
+
+    /**
+     * One comparison of two values (1.13.0): as numbers where both are numbers ({@link java.math.BigDecimal}, so that
+     * {@code 1000} and {@code 1000.00} are equal), an empty value counting as nought; otherwise {@code eq} and {@code ne}
+     * compare the words; null for an ordered comparison of a value that is no number, or an operator it does not know.
+     */
+    static Boolean compare(String a, String op, String b) {
+        java.math.BigDecimal x = dec(a.isEmpty() ? "0" : a), y = dec(b.isEmpty() ? "0" : b);
+        if (x != null && y != null) {
+            int c = x.compareTo(y);
+            switch (op) {
+                case "eq": return c == 0;
+                case "ne": return c != 0;
+                case "gt": return c > 0;
+                case "lt": return c < 0;
+                case "ge": return c >= 0;
+                case "le": return c <= 0;
+                default: return null;
+            }
+        }
+        if ("eq".equals(op)) return a.equals(b);
+        if ("ne".equals(op)) return !a.equals(b);
+        return null;
+    }
+
+    private static java.math.BigDecimal dec(String s) {
+        try { return new java.math.BigDecimal(s.trim()); } catch (NumberFormatException e) { return null; }
+    }
+
+    /** The operators a comparison reads (1.14.0). */
+    static final List<String> OPERATORS = java.util.Arrays.asList("eq", "ne", "gt", "lt", "ge", "le");
+
+    /**
+     * One comparison of a value with a number (1.14.0; METHOD-2026-11-05-145, R80): as numbers
+     * ({@link java.math.BigDecimal}, so that {@code 0} and {@code 0.00} are equal), an empty value counting as nought;
+     * null where the value is no number, the number is not one as the grammar writes it ({@link #NUMBER}), or the
+     * operator is not one of {@link #OPERATORS} - never a comparison of words.
+     */
+    static Boolean amount(String value, String op, String number) {
+        if (number == null || !NUMBER.matcher(number.trim()).matches() || !OPERATORS.contains(op)) return null;
+        String v = value == null ? "" : value.trim();
+        java.math.BigDecimal x = dec(v.isEmpty() ? "0" : v), y = dec(number.trim());
+        if (x == null || y == null) return null;
+        int c = x.compareTo(y);
+        switch (op) {
+            case "eq": return c == 0;
+            case "ne": return c != 0;
+            case "gt": return c > 0;
+            case "lt": return c < 0;
+            case "ge": return c >= 0;
+            default:   return c <= 0;
+        }
+    }
+
+    /**
+     * The reason the caller gives for a move made where no act is given (1.14.0; METHOD-2026-11-05-145, R80): the
+     * property {@code reason}, else the line of {@code reasons} naming the move ({@code move>words}, one line each; the
+     * words are what follows the first {@code >}), else "".
+     */
+    static String callerReason(Map properties, String action) {
+        String given = str(properties, REASON).trim();
+        if (!given.isEmpty()) return given;
+        for (String line : str(properties, REASONS).split("\\r?\\n")) {
+            int cut = line.indexOf('>');
+            if (cut > 0 && line.substring(0, cut).trim().equals(action)) {
+                String words = line.substring(cut + 1).trim();
+                if (!words.isEmpty()) return words;
+            }
+        }
+        return "";
+    }
+
+    /** The property in which a caller gives the reason of a move made on the record's own form (1.14.0). */
+    static final String REASON = "reason";
+    /** Each move's reason where the caller gives none, one line {@code move>words}, as the kit writes them (1.14.0). */
+    static final String REASONS = "reasons";
 
     /** The terms of an expression joined by {@code and}, split outside parentheses only. */
     static List<String> andTerms(String expr) {

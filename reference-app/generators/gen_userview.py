@@ -113,7 +113,40 @@ def crud_menu(m):
         # button turns it back into a form to change. Absent the key, the emission is as before.
         props.update({"edit-readonly": "yes", "edit-readonlyLabel": "true",
                       "edit-showEditButton": ""})
+    if m.get("after_save"):
+        props.update(crud_after_save_props(m["after_save"], dl))
+    if m.get("edit_after_save"):
+        # joget-spec-kit METHOD-2026-11-05-135 (R76; MT-DM's W15-W1-4): after an edit is saved, the CRUD menu's own
+        # redirection (CrudMenu `edit-afterSaved: redirect`, its URL and the parameter it passes, named by the
+        # property names form-creator-api's JsonProcessingService writes) to the page the kit names, handed the value
+        # of the field it names under the parameter that page reads. Absent the key, the emission is as before.
+        e = m["edit_after_save"]
+        props.update({"edit-afterSaved": "redirect", "edit-afterSavedRedirectUrl": str(e["menu"]),
+                      "edit-afterSavedRedirectParamName": str(e.get("param") or "id"),
+                      "edit-afterSavedRedirectParamvalue": str(e.get("field") or "id")})
     return {"className": "org.joget.plugin.enterprise.CrudMenu", "properties": props}
+
+
+def crud_after_save_props(after, dl):
+    """The page after the save of a CRUD menu (joget-spec-kit METHOD-2026-11-05-149, R81; MT-DM's request 22, item 2):
+    for each mode the spec names (`edit`, `add`), the platform's own redirection in place of the return to the list at
+    the menu's bare address (`<mode>-afterSaved: list`, which loses the parameter that narrowed the list). CrudMenu,
+    Joget DX 9.0.7 (jw-enterprise-plugins-9.0.7.jar, properties/userview/crudMenu.json; CrudMenu.submitDataForm and
+    getRedirectUrl): `<mode>-afterSaved` `redirect` sends the person to `<mode>-afterSavedRedirectUrl`, with
+    `?<...ParamName>=<value>` appended (`&` where the address already holds a `?`), the value that of the field
+    `<mode>-afterSavedRedirectParamvalue` in the form saved (the row's primary key for `id`). `after`, as the kit
+    projects it: `menu` the address (the menu's own, `<list>_crud`), `param` the parameter, `field` the field, `modes`
+    the modes. Absent the key, the menu is emitted as before."""
+    menu, param, field = str(after["menu"]), str(after.get("param") or ""), str(after.get("field") or "")
+    if not (menu and param and field):
+        raise ValueError(f"crud menu '{dl}': after_save names no menu, parameter or field")
+    out = {}
+    for mode in after.get("modes") or ["edit"]:
+        if mode not in ("edit", "add"):
+            raise ValueError(f"crud menu '{dl}': after_save names the mode {mode!r}; a CRUD menu saves in edit or add")
+        out.update({f"{mode}-afterSaved": "redirect", f"{mode}-afterSavedRedirectUrl": menu,
+                    f"{mode}-afterSavedRedirectParamName": param, f"{mode}-afterSavedRedirectParamvalue": field})
+    return out
 
 
 def datalist_menu(m):
@@ -172,8 +205,23 @@ def after_save_props(after, fid):
     menu = str(after["menu"])
     param = str(after.get("param") or "id")
     crud = menu.endswith("_crud") or after.get("mode") == "edit"
+    if after.get("mode") == "list" or after.get("carries") == "none":
+        # joget-spec-kit METHOD-2026-11-05-135 (R76; W15-W1-3): a list the kit lands on, a CRUD menu's among them, is
+        # opened as its menu opens it, on its list, never in edit mode on no record
+        crud = False
     url = menu + ("?_mode=edit" if crud else "")
+    if after.get("merged"):
+        # joget-spec-kit METHOD-2026-11-05-135 (R76; MT-DM's request 19): the page after the save is marked, so that it
+        # looks the key passed over up once in the redirect the form's post-processor writes (the kit's
+        # `_merged_landing` on that page reads the mark and takes it off)
+        url += ("&" if "?" in url else "?") + "_kit_merged=1"
     carries = after.get("carries", "saved")
+    if carries == "none":
+        # joget-spec-kit METHOD-2026-11-05-135 (R76; W15-W1-3): the page opened as its menu opens it, carrying nothing
+        # (FormMenu passes no field over where `fieldPassover` is empty)
+        return {"actionAfterSaved": "", "redirectUrlAfterComplete": url,
+                "redirectTargetOnComplete": "", "fieldPassover": "",
+                "fieldPassoverMethod": "param", "paramName": ""}
     if carries == "opened":
         field = str(after.get("from") or "")
     elif carries == "field":

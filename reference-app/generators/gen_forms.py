@@ -50,9 +50,14 @@ def validator(field):
             return {"className": "org.joget.apps.form.lib.BeanShellValidator",
                     "properties": {"script": "return true;", "decoration": "*"}}
         return dict(V_NONE)
+    # joget-spec-kit R99 (METHOD-2026-11-05-185; MT-DM's request 28 of 8 December 2026, item 2): a required field's
+    # own words, the spec's optional `requiredMessage`, are the validator's `message`, which the platform says in
+    # place of its own words for a missing value (wflow-core 9.0.7, DefaultValidator.validateMandatory). Absent the
+    # key, and on a field that is not required, the message is empty and every field is written as before.
     return {"className": "org.joget.apps.form.lib.DefaultValidator",
             "properties": {"mandatory": "true" if req else "",
-                           "type": "double" if numeric else "", "message": ""}}
+                           "type": "double" if numeric else "",
+                           "message": str(field.get("requiredMessage") or "") if req else ""}}
 
 
 def static_options(opts):
@@ -485,7 +490,14 @@ def build_form(spec):
             # section<N> stays the default, byte-identical for every spec
             # without the key.
             "properties": {"id": sec.get("id") or f"section{si}",
-                           "label": sec.get("label", "")},
+                           "label": sec.get("label", ""),
+                           # joget-spec-kit METHOD-2026-11-05-135 (R76; MT-DM's F20): a section drawn only once
+                           # a field of the form holds a value - the platform's own visibility rule (Section:
+                           # visibilityControl, visibilityValue, regex), under which a section not drawn is
+                           # neither checked nor stored. Absent the key, the section is as before.
+                           **({"visibilityControl": str(sec["visibility"]["control"]),
+                               "visibilityValue": str(sec["visibility"].get("value", ".+")),
+                               "regex": "true"} if sec.get("visibility") else {})},
             "elements": [{"className": "org.joget.apps.form.model.Column",
                           "properties": {"width": width[c]}, "elements": buckets[c]}
                          for c in range(cols)]})

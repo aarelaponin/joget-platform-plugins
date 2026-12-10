@@ -389,8 +389,12 @@ public class SomeAndTodayTest {
 
     @Test
     public void bothClassesReportTheBundlesNewVersion() {
-        assertEquals("1.12.0", new TransitionGuard().getVersion());
-        assertEquals("1.12.0", new MoveRefusal().getVersion());
+        // METHOD-2026-11-05-133 (R75): the bundle's version moved to 1.13.0 with AttributesAndRowsTest's comparisons
+        // METHOD-2026-11-05-145 (R80): the bundle's version moved to 1.14.0 with ReasonAndAmountsTest's reason and numbers
+        // METHOD-2026-11-05-185 (R99): and to 1.15.0 with RefusalWordsAndOrderTest's words and order
+        // METHOD-2026-11-05-215 (R114): and to 1.16.0 with ChainInRelatedLineTest's chains of references
+        assertEquals("1.16.0", new TransitionGuard().getVersion());
+        assertEquals("1.16.0", new MoveRefusal().getVersion());
     }
 
     /**
