@@ -95,8 +95,16 @@
          and the last attribute of the record reached is the value compared; a hop that is not told of, finds no record or
          more than one, or reaches an empty value refuses the move by name, and nothing of it is written. A minor step:
          one optional key added; a configuration without a chain reads exactly as before, and a line with one, which was
-         left unwritten as unparseable, is now written or refuses the move. -->
-    <version>1.16.0</version>
+         left unwritten as unparseable, is now written or refuses the move.
+         1.16.1 (METHOD-2026-11-05-349, R181, after R172 of METHOD-2026-11-05-331): the server says a refusal as the kit's
+         page says it. A failed term the model gives no words is said as the move's name with "not available", the
+         condition in the guard's words going to the log; a value made only of what the page's trim removes (the no-break
+         space, the ideographic space and every other) is empty to the server as to the page, by one rule; a refusal's
+         words and a template's content are filled by one function, and a template's field nothing fills is named with
+         "not available", never left as the raw {name}. R172's change, built under 1.16.0 after a JAR of that number
+         stood, is taken in under this number too. A patch step: no key added, and a configuration reads as before
+         wherever every name it fills is filled. -->
+    <version>1.16.1</version>
     <packaging>bundle</packaging>
     <name>joget-transition-guard</name>
     <description>Generic config-driven lifecycle transition guard (form post-processor -> StatusManager).</description>

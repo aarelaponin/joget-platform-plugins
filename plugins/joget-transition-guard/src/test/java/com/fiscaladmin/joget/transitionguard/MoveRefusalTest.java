@@ -129,23 +129,24 @@ public class MoveRefusalTest {
     // ---- 1.7.0 (METHOD-2026-11-03-13; MT-DM's hand-off of 22 October 2026, items 1 and 3): no
     // refused move ends on "Form Submitted". Until 1.7.0 a failed term the model gave no words was
     // left to the guard after the save (refuse() returned null, and the platform said "Form
-    // Submitted"); now it is refused before the save in words drawn from the guard.
+    // Submitted"); now it is refused before the save in words drawn from the guard. R181 (1.16.1): those words are
+    // the ones the kit's page draws, the move's name with "not available"; the guard's own go to the log.
 
     @Test
-    public void aFailedTermTheModelGivesNoWordsIsRefusedBeforeTheSaveInTheGuardsWords() {
+    public void aFailedTermTheModelGivesNoWordsIsRefusedBeforeTheSaveAsThePageSaysIt() {
         Map<String, String> p = props();
         p.put("refusals", NONE_TERM + "|" + VISIT);          // no words for `amount eq 0`
         p.put("moveName", "Close the case");
         String words = new MoveRefusal().refuse(p, dao, "anna", "DC-000001", "");
         assertNotNull("a refused move is never left to the save behind 'Form Submitted'", words);
-        assertEquals("Close the case is refused: amount must be 0, and it is 250.00.", words);
+        assertEquals("Close the case: not available", words);
         // the history entry marked for a refusal is written before the save, as with model words
         assertEquals("refused", history().getProperty("trigger_kind"));
         verify(dao, never()).saveOrUpdate(eq("frmCase"), anyString(), any(FormRowSet.class));
     }
 
     @Test
-    public void aFailedTermOverAnotherRecordWithoutWordsIsRefusedWithTheCountTheGuardFound() {
+    public void aFailedTermOverAnotherRecordWithoutWordsIsRefusedAsThePageSaysIt() {
         Map<String, String> p = props();
         p.remove("refusals");                                // the model words nothing
         record.setProperty("amount", "0");
@@ -153,8 +154,7 @@ public class MoveRefusalTest {
                 .thenReturn(2L);
         String words = new MoveRefusal().refuse(p, dao, "anna", "DC-000001", "");
         assertNotNull(words);
-        assertEquals("Close is refused: it is made only while there is no action where dcase is "
-                + "this record and kind = visit, and 2 are found.", words);
+        assertEquals("Close: not available", words);
     }
 
     @Test
@@ -200,7 +200,7 @@ public class MoveRefusalTest {
         FormRow a = rows.getValue().get(0);
         assertEquals(words, a.getProperty("summary"));
         assertNotEquals("closure_refused", a.getProperty("summary"));
-        assertTrue(a.getProperty("summary"), a.getProperty("summary").contains("Close the case is refused"));
+        assertEquals("Close the case: not available", a.getProperty("summary"));
         assertEquals("carmen.abela", a.getProperty("addressed_to"));
     }
 
@@ -222,6 +222,7 @@ public class MoveRefusalTest {
         assertEquals("Owes: a | b", w.get("amount eq 0"));
         assertEquals("V", w.get(NONE_TERM));
         assertEquals(2, w.size());
-        assertEquals("x  y", MoveRefusal.fill("x {missing} y", row("r")));
+        // R181: one filling, which never says words with a hole where a name stood
+        assertNull(MoveRefusal.filledWhole("x {missing} y", row("r"), MoveRefusal.THIS, null, null));
     }
 }

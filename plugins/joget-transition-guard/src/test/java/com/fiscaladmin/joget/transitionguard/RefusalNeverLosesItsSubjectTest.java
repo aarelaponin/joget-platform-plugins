@@ -170,8 +170,9 @@ public class RefusalNeverLosesItsSubjectTest {
         record.setProperty("channel", "web");
         String words = refuse(props(SUBJECT));
         assertEquals("Cannot close: web has not confirmed the amount", words);
-        assertEquals("what fill gives, as before this change",
-                MoveRefusal.fill(SUBJECT, record, MoveRefusal.THIS, null, dao), words);
+        // R181: the one filling, which R172's fill was a copy of
+        assertEquals("what the one filling gives", MoveRefusal.filledWhole(SUBJECT, record, MoveRefusal.THIS, null, dao),
+                words);
         assertEquals("Cannot close: web has not confirmed the amount", history().getProperty("words"));
     }
 
@@ -217,17 +218,19 @@ public class RefusalNeverLosesItsSubjectTest {
     }
 
     @Test
-    public void theTermTheModelGivesNoWordsIsSaidInTheGuardsWordsAsBefore() {
+    public void theTermTheModelGivesNoWordsIsSaidAsThePageSaysIt() {
+        // R181 (1.16.1): no longer in the guard's words, "Close the case is refused: amount must be 0, and it is 250.00."
         Map<String, String> p = props(SUBJECT);
         p.put("refusals", NONE_TERM + "|" + VISIT);              // no words for `amount eq 0`
-        assertEquals("Close the case is refused: amount must be 0, and it is 250.00.", refuse(p));
+        assertEquals("Close the case: not available", refuse(p));
     }
 
     @Test
-    public void fillItselfIsUnchanged() {
-        assertEquals("x  y", MoveRefusal.fill("x {missing} y", row("r")));
-        // fill is a filler and stays one: the refusal no longer passes its hole on (the cases above)
-        assertEquals("Cannot close:  has not confirmed the amount",
-                MoveRefusal.fill(SUBJECT, row("r", "channel", ""), MoveRefusal.THIS, null, null));
+    public void theOneFillingNeverGivesWordsWithAHole() {
+        // R181: R172's fill, which wrote an empty name as nothing, is gone; the one filling answers null instead
+        assertNull(MoveRefusal.filledWhole("x {missing} y", row("r"), MoveRefusal.THIS, null, null));
+        assertNull(MoveRefusal.filledWhole(SUBJECT, row("r", "channel", ""), MoveRefusal.THIS, null, null));
+        assertEquals("Cannot close: web has not confirmed the amount",
+                MoveRefusal.filledWhole(SUBJECT, row("r", "channel", "web"), MoveRefusal.THIS, null, null));
     }
 }

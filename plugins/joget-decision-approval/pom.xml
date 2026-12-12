@@ -113,11 +113,12 @@
             <scope>provided</scope>
         </dependency>
         <!-- 1.6.1: the cases of the route engine run the real transition guard (test scope only; the bundle imports
-             nothing of the guard's and its manifest is unchanged) -->
+             nothing of the guard's and its manifest is unchanged). The guard's 1.16.1 (R181, METHOD-2026-11-05-349)
+             named here so that the reactor builds it first, as it did 1.16.0; this bundle's version does not move. -->
         <dependency>
             <groupId>com.fiscaladmin.joget</groupId>
             <artifactId>joget-transition-guard</artifactId>
-            <version>1.16.0</version>
+            <version>1.16.1</version>
             <scope>test</scope>
         </dependency>
         <dependency>

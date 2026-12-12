@@ -377,11 +377,11 @@ public class SomeAndTodayTest {
         theCaseHas(notice("RM-2026-013261", "DC-2026-013260", "reminder", "2026-08-01", "2026-08-15"));
         String words = new MoveRefusal(guardAt(MORNING, "UTC")).refuse(p, dao, "anna", "DC-2026-013260", "");
         assertEquals("Case DC-2026-013260 has no final demand whose period has run out.", words);
-        // no model words: the guard's own
+        // no model words: as the kit's page says it (R181, 1.16.1; until 1.16.0 the guard's own, ", and none is found.")
         p.remove("refusals");
         p.put("moveName", "Escalate this case now");
-        assertTrue(new MoveRefusal(guardAt(MORNING, "UTC")).refuse(p, dao, "anna", "DC-2026-013260", "")
-                .endsWith(", and none is found."));
+        assertEquals("Escalate this case now: not available",
+                new MoveRefusal(guardAt(MORNING, "UTC")).refuse(p, dao, "anna", "DC-2026-013260", ""));
         theCase("DC-2026-011472");
         theCaseHas(notice("FD-2026-011476", "DC-2026-011472", "final_demand", "2026-09-20", "2026-10-05"));
         assertNull(new MoveRefusal(guardAt(MORNING, "UTC")).refuse(p, dao, "anna", "DC-2026-011472", ""));
@@ -393,8 +393,9 @@ public class SomeAndTodayTest {
         // METHOD-2026-11-05-145 (R80): the bundle's version moved to 1.14.0 with ReasonAndAmountsTest's reason and numbers
         // METHOD-2026-11-05-185 (R99): and to 1.15.0 with RefusalWordsAndOrderTest's words and order
         // METHOD-2026-11-05-215 (R114): and to 1.16.0 with ChainInRelatedLineTest's chains of references
-        assertEquals("1.16.0", new TransitionGuard().getVersion());
-        assertEquals("1.16.0", new MoveRefusal().getVersion());
+        // METHOD-2026-11-05-349 (R181): and to 1.16.1 with ServerAndPageSayTheSameRefusalTest
+        assertEquals("1.16.1", new TransitionGuard().getVersion());
+        assertEquals("1.16.1", new MoveRefusal().getVersion());
     }
 
     /**

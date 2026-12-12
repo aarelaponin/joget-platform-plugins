@@ -177,7 +177,9 @@ import com.fiscaladmin.joget.statusmanager.StatusManager;
  * source {@code content} holds that row's {@code contentColumn}, each merge field {@code {name}} in
  * it filled from the move ({@code refusal_words} on a refusal, {@code reason}, {@code actor},
  * {@code recipient}, {@code moment}, {@code today}) or else from the record moved (its attribute
- * {@code name}); a field nothing fills is left as written. Where {@code templates} names the columns of the
+ * {@code name}); a field nothing fills is named with "not available" - {@code {case_number}} as "case number: not
+ * available", by the one filling a refusal's words are filled by (1.16.1; R181, {@link #fillNames}) - where until
+ * 1.16.0 it was left as written. Where {@code templates} names the columns of the
  * template's validity, the row is the version in effect on the move's day. Where no one such row is found -
  * none, none in effect, or more than one - the key is left empty, the content is the template's name, as
  * {@code template} writes it, and the result says which. Without {@code templates}, nothing is read and a
@@ -270,7 +272,7 @@ public class TransitionGuard extends DefaultApplicationPlugin {
     }
 
     public String getName() { return "Lifecycle Transition Guard"; }
-    public String getVersion() { return "1.16.0"; }
+    public String getVersion() { return "1.16.1"; }
     public String getDescription() { return "Drives StatusManager transitions from a form action (generated from the L1 model)."; }
     public String getLabel() { return "Lifecycle Transition Guard"; }
     public String getClassName() { return getClass().getName(); }
@@ -577,28 +579,92 @@ public class TransitionGuard extends DefaultApplicationPlugin {
     /**
      * A template's content with each merge field {@code {name}} filled (1.8.0): from the move
      * ({@code refusal_words} on a refusal, {@code reason}, {@code actor}, {@code recipient},
-     * {@code moment}, {@code today}), else from the record moved; a field nothing fills is left as
-     * written.
+     * {@code moment}, {@code today}), else from the record moved. A field nothing fills - its value absent, empty, or
+     * made only of space as the kit's page reads one ({@link #blank}) - is named with "not available"
+     * ({@link #namedNotAvailable}: {@code {case_number}} as "case number: not available"), as a refusal names the
+     * move it cannot say whole (1.16.1; R181, METHOD-2026-11-05-349): never the raw {@code {name}}, which until 1.16.0
+     * was left as written. The filling is the one a refusal's words are filled by ({@link #fillNames}).
      */
     static String fill(String content, FormRow record, String recipient, String actor, Move m) {
-        Matcher x = MERGE.matcher(nz(content));
+        return fillNames(content, f -> mergeValue(f, record, recipient, actor, m),
+                TransitionGuard::namedNotAvailable).trim();
+    }
+
+    /** What fills a template's merge field {@code f} (1.8.0): the move's own fields, else the record's attribute. */
+    private static String mergeValue(String f, FormRow record, String recipient, String actor, Move m) {
+        switch (f) {
+            case "refusal_words": return m.refused ? m.said() : null;
+            case "reason":        return m.reason;
+            case "actor":         return actor;
+            case "recipient":     return recipient;
+            case "moment":        return m.at.format(TS);
+            case "today":         return m.at.toLocalDate().toString();
+            default:              return record == null ? null : record.getProperty(f);
+        }
+    }
+
+    /** A text's name as a person reads it, with "not available" (1.16.1; R181): {@code case_number} as "case number:
+     *  not available" - the form a refusal says the move in where its words cannot be said whole
+     *  ({@link MoveRefusal#notAvailable}). */
+    static String namedNotAvailable(String name) {
+        String w = nz(name).replace('_', ' ').trim();
+        return (w.isEmpty() ? "This value" : w) + ": not available";
+    }
+
+    /** What fills a name of a text (1.16.1; R181): its value, or null where nothing gives it one. */
+    interface Names {
+        String of(String name);
+    }
+
+    /**
+     * The guard's one filling of a text's names {@code {name}} (1.16.1; R181, METHOD-2026-11-05-349), by which a
+     * refusal's words ({@link MoveRefusal#filledWhole}) and a template's content ({@link #fill}) are both filled: each
+     * name with what {@code value} gives it, as given. Where that is empty as the kit's page reads a value
+     * ({@link #blank}), what {@code empty} gives in its place; where {@code empty} is null, or gives null, the text
+     * cannot be said whole and the answer is null - never a text with a hole or a raw {@code {name}} in it. A text
+     * that names nothing is answered as written.
+     */
+    static String fillNames(String text, Names value, Names empty) {
+        Matcher x = MERGE.matcher(nz(text));
         StringBuffer sb = new StringBuffer();
         while (x.find()) {
-            String f = x.group(1);
-            String v;
-            switch (f) {
-                case "refusal_words": v = m.refused ? m.said() : null; break;
-                case "reason":        v = m.reason; break;
-                case "actor":         v = actor; break;
-                case "recipient":     v = recipient; break;
-                case "moment":        v = m.at.format(TS); break;
-                case "today":         v = m.at.toLocalDate().toString(); break;
-                default:              v = record == null ? null : record.getProperty(f);
+            String v = value.of(x.group(1));
+            if (blank(v)) {
+                v = empty == null ? null : empty.of(x.group(1));
+                if (v == null) return null;
             }
-            x.appendReplacement(sb, Matcher.quoteReplacement(v == null || v.trim().isEmpty() ? x.group(0) : v));
+            x.appendReplacement(sb, Matcher.quoteReplacement(v));
         }
         x.appendTail(sb);
-        return sb.toString().trim();
+        return sb.toString();
+    }
+
+    /**
+     * Whether a value is empty as the kit's page reads one (1.16.1; R181): null, or made only of the characters
+     * JavaScript's {@code String.prototype.trim} removes - the page's test is {@code String(v).trim() === ""}
+     * (joget-spec-kit, tools/acts.py, {@code termWhy}). Those are ECMAScript's WhiteSpace and LineTerminator: tab,
+     * line tabulation, form feed, the space, the no-break space, the byte order mark, every other space separator of
+     * Unicode (U+1680, U+2000 to U+200A, U+202F, U+205F, the ideographic space U+3000), line feed, carriage return,
+     * and the line and paragraph separators. Java's {@code String.trim}, by which the server read a value until 1.16.0,
+     * removes no space above U+0020 and every control character up to it; this is the one rule now, for a refusal's
+     * words and a template's content alike.
+     */
+    static boolean blank(String v) {
+        if (v == null) return true;
+        for (int i = 0; i < v.length(); i++) if (!pageSpace(v.charAt(i))) return false;
+        return true;
+    }
+
+    /** A character JavaScript's {@code String.prototype.trim} removes (1.16.1; R181): see {@link #blank}. */
+    static boolean pageSpace(char c) {
+        switch (c) {
+            case 0x0009: case 0x000B: case 0x000C: case 0x0020: case 0x00A0: case 0xFEFF:   // WhiteSpace
+            case 0x1680: case 0x202F: case 0x205F: case 0x3000:                             // Zs
+            case 0x000A: case 0x000D: case 0x2028: case 0x2029:                             // LineTerminator
+                return true;
+            default:
+                return c >= 0x2000 && c <= 0x200A;                                          // Zs
+        }
     }
 
     private String writeRow(FormDataDao dao, String form, String table, String columns,

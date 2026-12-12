@@ -24,7 +24,8 @@ import static org.mockito.Mockito.*;
  * An alert that shows its template's words and points at its template (1.8.0; MT-DM DM3-2026-10-27-159). A column of
  * source {@code template_key} holds the identifier of the template row the notify names, read where {@code templates}
  * says ({@code form>table>nameColumn>contentColumn}); a column of source {@code content} holds that row's content, its
- * merge fields {@code {name}} filled from the move and the record moved, a field nothing fills left as written. The
+ * merge fields {@code {name}} filled from the move and the record moved, a field nothing fills named with "not
+ * available" (1.16.1, R181; left as written until 1.16.0). The
  * source {@code template} still holds the template's name, as before. FormDataDao, MmConfigService and the event
  * writer are mocked; the state machine is real.
  */
@@ -120,12 +121,13 @@ public class AlertWordsTest {
     }
 
     @Test
-    public void aMergeFieldNothingFillsIsLeftAsWritten() {
+    public void aMergeFieldNothingFillsIsNamedWithNotAvailable() {
+        // R181 (1.16.1): never left as written, the raw {senior_officer_name} that 1.8.0 to 1.16.0 wrote
         template("case_closed", "tpl-0007", "{senior_officer_name}, case {case_number} is closed");
         Map<String, String> p = trigger();
         p.put("notify", NOTIFY);
         new TransitionGuard().run(p, dao, cfg, sm, u -> Arrays.asList("officer"), "anna");
-        assertEquals("{senior_officer_name}, case DC-000001 is closed", alert().getProperty("summary"));
+        assertEquals("senior officer name: not available, case DC-000001 is closed", alert().getProperty("summary"));
     }
 
     @Test

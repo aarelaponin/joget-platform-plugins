@@ -221,12 +221,13 @@ public class RequiresRefusedRowTest {
         MoveRefusal.Judged j = refusal().judge(props("outstanding_amount eq 0", LINE), dao, "anna", "DC-2026-013260", "");
         assertEquals(MESSAGE, j.words);
         assertEquals(1, history().size());
-        // with the requirement met, the guard's failed term refuses as before, in the guard's words, not by the requirement
+        // with the requirement met, the guard's failed term refuses as before, not by the requirement; the model gives
+        // it no words, so it is said as the kit's page says it (R181, 1.16.1)
         setUp();
         finalDemands(1);
         j = refusal().judge(props("outstanding_amount eq 0", LINE), dao, "anna", "DC-2026-013260", "");
         assertFalse(j.byRequires);
-        assertEquals("Escalate this case now is refused: outstanding amount must be 0, and it is 1200.00.", j.words);
+        assertEquals("Escalate this case now: not available", j.words);
         assertEquals(1, history().size());
     }
 

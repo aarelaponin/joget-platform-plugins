@@ -402,8 +402,9 @@ public class ReasonAndAmountsTest {
     public void bothClassesReportTheBundlesNewVersion() {
         // METHOD-2026-11-05-185 (R99): the bundle's version moved on to 1.15.0
         // METHOD-2026-11-05-215 (R114): and to 1.16.0 with ChainInRelatedLineTest's chains of references
-        assertEquals("1.16.0", new TransitionGuard().getVersion());
-        assertEquals("1.16.0", new MoveRefusal().getVersion());
+        // METHOD-2026-11-05-349 (R181): and to 1.16.1 with ServerAndPageSayTheSameRefusalTest
+        assertEquals("1.16.1", new TransitionGuard().getVersion());
+        assertEquals("1.16.1", new MoveRefusal().getVersion());
     }
 
     // ================================================================== the table of planted terms
