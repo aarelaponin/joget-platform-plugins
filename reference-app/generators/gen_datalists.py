@@ -73,6 +73,13 @@ is written exactly as 0.16.0 wrote it (test_gen_datalists_page_size_and_no_rows.
 column whose values are of several kinds, worded by the kind another column of the row declares (kinded_format). A spec
 without such a column is written exactly as 0.17.0 wrote it (test_gen_r71_the_crumb_and_a_kinded_column.py).
 
+0.19.0 (METHOD-2026-11-05-435, R224; MT-DM's request of 14 December 2026): a list that gives its own words for no rows
+(`noRows`) draws, when it holds no row, those words and not the platform's paging banner beside them ("No items found.",
+a `<span class="pagebanner">` the platform draws after the list's table): the style no_rows_style writes carries one
+rule more, which leaves the banner out of the list where, and only where, the empty row's cell that draws the list's
+words stands. A list that holds rows keeps its banner, and a spec without `noRows` is written exactly as 0.18.0 wrote it
+(test_gen_datalists_page_size_and_no_rows.py).
+
 Usage: gen_datalists.py <spec_dir> <out_dir>
 """
 import json
@@ -587,14 +594,28 @@ def no_rows_style(dl_id, words):
     property as the datalist gives it where the datalist gives BUILDER_GENERATED_FILTER_CSS. So the property closes that
     rule and adds two of the list's own: the empty row's cell drawn with no words of its own, and the list's words drawn in
     their place. The words are a CSS string: a backslash, a quotation mark, a line's end, `<` and `>` escaped, so that
-    no word can close the string or the `<style>` it stands in. Returns the two properties."""
+    no word can close the string or the `<style>` it stands in.
+
+    0.19.0 (METHOD-2026-11-05-435, R224; MT-DM's request of 14 December 2026): one rule more, before the last piece. The
+    platform draws a paging banner after the list's table, on a list with no row `<span class="pagebanner">No items
+    found.</span>` (displaytag's `paging.banner.no_items_found`, as MT-DM's request reads displaytag 1.2), which stands
+    beside the list's own words and says less than they do. The rule leaves every banner of the list out where the list
+    holds the empty row's cell that draws its words,
+    `.dataList#dataList_<id>:has(table tbody tr.empty td) .pagebanner{display:none}`: its condition is the selector of
+    the cell the words are drawn on, so the banner is left out exactly where the words are drawn, and the empty row is
+    drawn only on a list with no row, so a list that holds rows keeps its banner. MT-DM's request proposed the condition
+    on the platform's `.table-wrapper` (`... .table-wrapper:has(tr.empty) .pagebanner`); the rule here reads no class of
+    the page beyond the list's own selector and the empty row the words already rest on. Returns the two properties."""
     w = str(words)
     esc = (w.replace("\\", "\\\\").replace('"', '\\"').replace("\r\n", "\n").replace("\r", "\n")
            .replace("\n", "\\A ").replace("<", "\\3C ").replace(">", "\\3E "))
-    sel = f".dataList#dataList_{dl_id} table tbody tr.empty td"
+    lst = f".dataList#dataList_{dl_id}"
+    cell = "table tbody tr.empty td"
+    sel = f"{lst} {cell}"
     style = (f"}}{sel}{{font-size:0;visibility:hidden}}"
              f"{sel}::before{{content:\"{esc}\";font-size:1rem;visibility:visible;white-space:pre-wrap}}"
-             f".dataList#dataList_{dl_id} .kit-no-rows{{")
+             f"{lst}:has({cell}) .pagebanner{{display:none}}"
+             f"{lst} .kit-no-rows{{")
     return {"BUILDER_GENERATED_FILTER_CSS": "", "BUILDER_GENERATED_FILTER_STYLE": style}
 
 
