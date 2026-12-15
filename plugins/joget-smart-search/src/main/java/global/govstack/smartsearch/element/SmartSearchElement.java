@@ -7,12 +7,15 @@ import org.joget.apps.form.model.FormBuilderPaletteElement;
 import org.joget.apps.form.model.FormData;
 import org.joget.apps.form.service.FormUtil;
 import org.joget.commons.util.LogUtil;
+import org.joget.plugin.base.HashVariableSupportedMap;
 import global.govstack.smartsearch.record.Json;
 import global.govstack.smartsearch.record.RecordSearchSettings;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 /**
  * Smart Farmer Search Form Element
@@ -32,11 +35,89 @@ import java.util.Map;
  * chosen and locks the fields locks names, and says notFound when nothing is found. Everything is
  * read from the element's properties (RecordSearchSettings); the page asks RecordSearchWebService.
  * An element that names no record is the farmer search, unchanged.
+ *
+ * The statement searched in a record's place, recordQuery (8.3.0), is the application definition's
+ * text and never a text the platform filled (8.3.1). The platform fills the hash variables of an
+ * element's property, unescaped, when the property is first read (ExtDefaultPlugin.setProperties
+ * wraps the properties in a HashVariableSupportedMap), so the element (1) keeps the statement as it
+ * is handed, before that map exists, and reads it from there and never through the map
+ * (setProperties, setProperty, recordProperty); (2) refuses, through RecordSearchSettings, a
+ * statement that holds a hash variable or a '#', inside quotes or out; and (3) before it seals a
+ * statement it was handed with its properties, confirms that the stored definition of the form it
+ * stands in holds that statement character for character (DefinitionStatement), which also refuses
+ * a statement the platform filled before the element was made and one a page supplied.
  */
 public class SmartSearchElement extends Element implements FormBuilderPaletteElement {
 
     private static final String CLASS_NAME = SmartSearchElement.class.getName();
     private static final String VERSION = "8.1-SNAPSHOT-phase3";
+
+    /** Where the stored definitions are read from, and what seals the settings: the platform's; the
+     *  element's own tests stand in for them. */
+    static DefinitionStatement.Definitions definitions = DefinitionStatement.PLATFORM;
+    static Function<String, String[]> sealer = RecordSearchWebService::seal;
+
+    /** Whether the platform handed the element its properties (setProperties): it was made from a
+     *  definition, and its statement is confirmed against the stored one before it is sealed. */
+    private boolean handed;
+    /** Whether statementAsHanded is the statement as it was handed or set, read before the
+     *  platform's map could fill it. */
+    private boolean statementHeld;
+    private Object statementAsHanded;
+
+    /**
+     * The properties as the platform hands them, from the definition it parsed. The statement is
+     * taken here, before ExtDefaultPlugin wraps the properties in the map that fills hash variables
+     * on a property's first reading. Properties handed already wrapped may be filled already and
+     * reading one would fill it: their statement is not taken, and is confirmed against the stored
+     * definition like every statement handed.
+     */
+    @Override
+    public void setProperties(Map<String, Object> properties) {
+        handed = true;
+        if (properties instanceof HashVariableSupportedMap) {
+            statementHeld = false;
+            statementAsHanded = null;
+        } else {
+            statementHeld = true;
+            statementAsHanded = properties == null ? null : properties.get(RecordSearchSettings.RECORD_QUERY);
+        }
+        super.setProperties(properties);
+    }
+
+    /** A property set on the element by the server's own code; a statement set so is kept as set. */
+    @Override
+    public void setProperty(String property, Object value) {
+        if (RecordSearchSettings.RECORD_QUERY.equals(property)) {
+            statementHeld = true;
+            statementAsHanded = value;
+        }
+        super.setProperty(property, value);
+    }
+
+    /** A setting of the record search: the statement as it was handed, never as the platform's map
+     *  would fill it; every other setting as before. */
+    Object recordProperty(String name) {
+        if (RecordSearchSettings.RECORD_QUERY.equals(name) && statementHeld) {
+            return statementAsHanded;
+        }
+        return getProperty(name);
+    }
+
+    /** The ids of the forms the element stands in, the nearest first. */
+    private List<String> formsStoodIn() {
+        List<String> ids = new ArrayList<>();
+        Element p = getParent();
+        for (int i = 0; p != null && i < 64; i++, p = p.getParent()) {
+            if (p instanceof Form) {
+                String id = p.getPropertyString("id");
+                if (id != null && !id.trim().isEmpty() && !ids.contains(id.trim())) {
+                    ids.add(id.trim());
+                }
+            }
+        }
+        return ids;
+    }
 
     @Override
     public String getName() {
@@ -102,7 +183,7 @@ public class SmartSearchElement extends Element implements FormBuilderPaletteEle
     public String renderTemplate(FormData formData, Map dataModel) {
         // An element whose properties name a record searches that record; one that names none is
         // the farmer search below, unchanged.
-        RecordSearchSettings record = RecordSearchSettings.from(this::getProperty);
+        RecordSearchSettings record = RecordSearchSettings.from(this::recordProperty);
         if (record.isRecordMode()) {
             return renderRecordSearch(formData, dataModel, record);
         }
@@ -300,7 +381,15 @@ public class SmartSearchElement extends Element implements FormBuilderPaletteEle
         String elementId = "rss_" + fieldId + "_" + System.currentTimeMillis();
         String serviceUrl = "/jw/web/json/plugin/" + RecordSearchWebService.class.getName() + "/service";
         String resourceBase = "/jw/web/json/plugin/" + SmartSearchResources.class.getName() + "/service?file=";
-        List<String> problems = record.problems();
+        List<String> problems = new ArrayList<>(record.problems());
+        if (handed && record.query() != null) {
+            // made from a definition: only the statement the stored definition holds is sealed
+            String why = DefinitionStatement.notTheDefinitions(definitions, formsStoodIn(), getClassName(),
+                    fieldId, record.query());
+            if (why != null) {
+                problems.add(RecordSearchSettings.RECORD_QUERY + " " + why);
+            }
+        }
 
         dataModel.put("recordMode", Boolean.TRUE);
         dataModel.put("fieldId", fieldId);
@@ -325,7 +414,7 @@ public class SmartSearchElement extends Element implements FormBuilderPaletteEle
         dataModel.put("config", Json.of(config));
 
         if (problems.isEmpty()) {
-            String[] sealed = RecordSearchWebService.seal(record.toText());
+            String[] sealed = sealer.apply(record.toText());
             dataModel.put("token", sealed[0]);
             dataModel.put("nonce", sealed[1]);
         } else {
@@ -347,7 +436,7 @@ public class SmartSearchElement extends Element implements FormBuilderPaletteEle
         if ("true".equalsIgnoreCase(required)) {
             String value = FormUtil.getElementPropertyValue(this, formData);
             if (value == null || value.trim().isEmpty()) {
-                RecordSearchSettings record = RecordSearchSettings.from(this::getProperty);
+                RecordSearchSettings record = RecordSearchSettings.from(this::recordProperty);
                 formData.addFormError(getPropertyString("id"), record.isRecordMode()
                         ? "Choose the " + record.entityLabel() + "."
                         : "Please select a farmer");

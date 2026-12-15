@@ -22,10 +22,33 @@ import java.util.regex.Pattern;
  *
  * <p>Table and column names reach an SQL statement, so each must be a plain name
  * ({@link #problems()}); what a person types is only ever bound as a parameter.
+ *
+ * <p>Since 8.3.0 the record may instead be a statement ({@link #RECORD_QUERY}): one {@code SELECT},
+ * read as the derived table {@code FROM (<statement>) r} where the record's name stood, so that a
+ * view an application realises in its readers, and never makes in the database, can be searched.
+ * Where {@code recordQuery} is empty the record is {@code recordTable}, read exactly as before. The
+ * statement is a property of the element, as every setting here is: it comes from the application's
+ * definition, is sealed by the server with the rest ({@link #toText()}), and is never built from what
+ * a person types. It is refused, by name, unless it is one {@code SELECT} that the search can close
+ * inside its parentheses ({@link #notOneSelect(String)}).
+ *
+ * <p>Since 8.3.1 the statement is the definition's text as it is written, and nothing else. The
+ * platform writes a request's, a record's or a person's value into an element's property wherever
+ * the property holds a hash variable ({@code #requestParam.x#}, {@code #form.t.c#},
+ * {@code #currentUser.x#}), unescaped, when the property is first read; a statement read so would be
+ * built from a person's input. So a statement that holds a hash variable, or any {@code #} at all,
+ * inside its quotes or out, is refused by name here, and the element reads the statement before the
+ * platform can fill it and confirms it against the stored definition
+ * ({@code SmartSearchElement}). What a statement needs of the person's context can reach it as a
+ * bound parameter only, and the search binds one: what was typed.
  */
 public final class RecordSearchSettings {
 
     public static final String RECORD_TABLE = "recordTable";
+    /** A {@code SELECT} statement searched in the record's place (8.3.0); empty, the table is. */
+    public static final String RECORD_QUERY = "recordQuery";
+    /** The name the statement is known by in the search's own statement: {@code FROM (<statement>) r}. */
+    public static final String QUERY_ALIAS = "r";
     public static final String EXACT_COLUMN = "exactColumn";
     public static final String FRAGMENT_COLUMN = "fragmentColumn";
     public static final String RESULT_COLUMNS = "resultColumns";
@@ -88,6 +111,7 @@ public final class RecordSearchSettings {
     }
 
     private final String table;
+    private final String query;
     private final String exact;
     private final String fragment;
     private final String store;
@@ -98,10 +122,11 @@ public final class RecordSearchSettings {
     private final List<String> locks;
     private final List<String> problems;
 
-    private RecordSearchSettings(String table, String exact, String fragment, String store, String notFound,
-                                 String entityLabel, List<Column> columns, List<Fill> fills,
+    private RecordSearchSettings(String table, String query, String exact, String fragment, String store,
+                                 String notFound, String entityLabel, List<Column> columns, List<Fill> fills,
                                  List<String> locks, List<String> problems) {
         this.table = table;
+        this.query = query;
         this.exact = exact;
         this.fragment = fragment;
         this.store = store;
@@ -116,6 +141,7 @@ public final class RecordSearchSettings {
     /** The settings, read from the element's properties by name. */
     public static RecordSearchSettings from(Function<String, Object> property) {
         String table = text(property.apply(RECORD_TABLE));
+        String query = text(property.apply(RECORD_QUERY));
         String exact = text(property.apply(EXACT_COLUMN));
         String fragment = text(property.apply(FRAGMENT_COLUMN));
         String store = text(property.apply(STORE_VALUE));
@@ -132,9 +158,13 @@ public final class RecordSearchSettings {
         }
         List<String> locks = split(text(property.apply(LOCKS)));
 
-        if (!table.isEmpty()) {
-            if (!TABLE.matcher(table).matches()) {
+        if (!table.isEmpty() || !query.isEmpty()) {
+            if (!table.isEmpty() && !TABLE.matcher(table).matches()) {
                 problems.add(RECORD_TABLE + " '" + table + "' is not the plain name of a table or a view");
+            }
+            String notOne = query.isEmpty() ? null : notOneSelect(query);
+            if (notOne != null) {
+                problems.add(RECORD_QUERY + " is not one SELECT statement: " + notOne);
             }
             if (exact.isEmpty() && fragment.isEmpty()) {
                 problems.add("no column is searched: set " + EXACT_COLUMN + ", " + FRAGMENT_COLUMN + " or both");
@@ -155,15 +185,16 @@ public final class RecordSearchSettings {
                 plain(LOCKS, l, problems);
             }
         }
-        return new RecordSearchSettings(table, exact, fragment, store, notFound, entityLabel, columns, fills,
-                locks, problems);
+        return new RecordSearchSettings(table, query, exact, fragment, store, notFound, entityLabel, columns,
+                fills, locks, problems);
     }
 
     // ---- what the element and the search read --------------------------------------------
 
-    /** Whether the element searches a record its properties name; otherwise it is the farmer search. */
+    /** Whether the element searches a record its properties name - a table or view, or a statement;
+     *  otherwise it is the farmer search. */
     public boolean isRecordMode() {
-        return !table.isEmpty();
+        return !table.isEmpty() || !query.isEmpty();
     }
 
     /** Why the settings cannot search, one sentence each; empty when they can. */
@@ -173,6 +204,22 @@ public final class RecordSearchSettings {
 
     public String table() {
         return table;
+    }
+
+    /** The statement searched in the record's place, or null where none is set. */
+    public String query() {
+        return query.isEmpty() ? null : query;
+    }
+
+    /** What the search reads FROM: {@code (<statement>) r} where a statement is set, else the table or
+     *  view by its name, as before 8.3.0. */
+    public String fromClause() {
+        return query.isEmpty() ? table : "(" + query + ") " + QUERY_ALIAS;
+    }
+
+    /** The record as a log names it: the table, or the words that a statement is searched. */
+    public String record() {
+        return query.isEmpty() ? table : RECORD_QUERY + (table.isEmpty() ? "" : " (in the place of " + table + ")");
     }
 
     /** The column searched exactly, or null. */
@@ -242,6 +289,10 @@ public final class RecordSearchSettings {
     public String toText() {
         StringBuilder sb = new StringBuilder();
         line(sb, RECORD_TABLE, table);
+        if (!query.isEmpty()) {
+            // written only where set, so that settings without a statement seal as they did before 8.3.0
+            line(sb, RECORD_QUERY, query);
+        }
         line(sb, EXACT_COLUMN, exact);
         line(sb, FRAGMENT_COLUMN, fragment);
         line(sb, STORE_VALUE, store);
@@ -285,14 +336,150 @@ public final class RecordSearchSettings {
             return false;
         }
         RecordSearchSettings s = (RecordSearchSettings) o;
-        return table.equals(s.table) && exact.equals(s.exact) && fragment.equals(s.fragment)
-                && store.equals(s.store) && notFound.equals(s.notFound) && entityLabel.equals(s.entityLabel)
-                && columns.equals(s.columns) && fills.equals(s.fills) && locks.equals(s.locks);
+        return table.equals(s.table) && query.equals(s.query) && exact.equals(s.exact)
+                && fragment.equals(s.fragment) && store.equals(s.store) && notFound.equals(s.notFound)
+                && entityLabel.equals(s.entityLabel) && columns.equals(s.columns) && fills.equals(s.fills)
+                && locks.equals(s.locks);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(table, exact, fragment, store, notFound, entityLabel, columns, fills, locks);
+        return Objects.hash(table, query, exact, fragment, store, notFound, entityLabel, columns, fills, locks);
+    }
+
+    // ---- the statement searched in the record's place ---------------------------------------
+
+    private static final Pattern BEGINS_WITH_SELECT = Pattern.compile("(?is)select\\b.*");
+    /** A hash variable as the platform finds one in a text (AppUtil.processHashVariable, Joget 8.1):
+     *  {@code #prefix.key#}. */
+    private static final Pattern HASH_VARIABLE = Pattern.compile("#([^#\" ])*\\.([^#\"])*#");
+    /** What every refusal of a hash variable ends with. */
+    static final String DEFINITIONS_TEXT_ONLY = "the statement is the application definition's text as it is"
+            + " written, the platform's hash variables are never read in it, and a person's input reaches a"
+            + " search as a bound parameter only";
+
+    /**
+     * Why a statement holds what the platform would fill, in words; null where it holds none. The
+     * platform fills a hash variable wherever it stands, inside a quoted string as well as outside,
+     * so every one is refused wherever it stands, and so is a {@code #} inside a quoted string or
+     * name, where one could begin. (A {@code #} outside quotes that begins no hash variable is the
+     * comment {@link #notOneSelect(String)} refuses.)
+     */
+    public static String hashVariable(String sql) {
+        String s = sql == null ? "" : sql.trim();
+        java.util.regex.Matcher m = HASH_VARIABLE.matcher(s);
+        if (m.find()) {
+            // named without its hash signs: the words are drawn on the form, where nothing may be filled
+            return "it holds the hash variable " + m.group().substring(1, m.group().length() - 1)
+                    + " (between two hash signs) at character " + (m.start() + 1) + ": " + DEFINITIONS_TEXT_ONLY;
+        }
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '\'' || c == '"' || c == '`') {
+                int close = closing(s, i, c);
+                if (close < 0) {
+                    return null;                    // a quote left open: notOneSelect says so
+                }
+                int at = s.indexOf('#', i);
+                if (at >= 0 && at < close) {
+                    return "the quoted " + (c == '\'' ? "string" : "name") + " at character " + (i + 1)
+                            + " holds a hash sign at character " + (at + 1) + ", where the platform reads a hash variable: "
+                            + DEFINITIONS_TEXT_ONLY;
+                }
+                i = close;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Why a statement cannot stand in the record's place, in words; null where it can. It can where
+     * it is one {@code SELECT} that the search closes inside {@code FROM (...) r} and nothing else:
+     * it begins with the word {@code SELECT} (a {@code WITH} cannot stand inside the derived table on
+     * every database); outside its quoted strings and names it holds no {@code ;} (a second
+     * statement), no comment ({@code --}, {@code /*}, MySQL's {@code #}), no {@code ?} (a parameter,
+     * which would take the place of what is typed), no {@code $} (PostgreSQL's dollar quoting) and
+     * no backslash, and its parentheses close where they open, never below the level they start at;
+     * every quoted string or name ({@code '...'}, {@code "..."}, {@code `...`}) is closed and holds
+     * no backslash, which MySQL reads as an escape and PostgreSQL does not. A statement read so
+     * cannot close the search's parenthesis early, comment out the rest of the search, or add a
+     * statement after it, on any database the element is used with. The statement is the
+     * application's own, read from the element's properties; these refusals keep the search's own
+     * statement whole around it, and the platform's database account bounds what it can read.
+     *
+     * <p>Before any of that (8.3.1), a statement that holds a hash variable, or a {@code #} inside a
+     * quoted string or name, is refused ({@link #hashVariable(String)}): no {@code #} stands in a
+     * statement the search runs. And one thing these refusals do not read: the functions a
+     * {@code SELECT} calls. One {@code SELECT} can call a function with effects (PostgreSQL's
+     * {@code setval}, {@code pg_advisory_lock}, {@code dblink_exec} where installed; MySQL's
+     * {@code GET_LOCK}, {@code SLEEP}); what the statement may call is bounded by the rights of the
+     * database user the platform connects as, which the administrator grants.
+     */
+    public static String notOneSelect(String sql) {
+        String s = sql == null ? "" : sql.trim();
+        if (s.isEmpty()) {
+            return "it is empty";
+        }
+        String hash = hashVariable(s);
+        if (hash != null) {
+            return hash;
+        }
+        if (!BEGINS_WITH_SELECT.matcher(s).matches()) {
+            return "it does not begin with SELECT";
+        }
+        int depth = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            char next = i + 1 < s.length() ? s.charAt(i + 1) : '\0';
+            if (c == '\'' || c == '"' || c == '`') {
+                int close = closing(s, i, c);
+                if (close < 0) {
+                    return "a quoted " + (c == '\'' ? "string" : "name") + " opened at character " + (i + 1)
+                            + " is not closed";
+                }
+                if (s.substring(i, close + 1).indexOf('\\') >= 0) {
+                    return "the quoted " + (c == '\'' ? "string" : "name") + " at character " + (i + 1)
+                            + " holds a backslash";
+                }
+                i = close;
+            } else if (c == ';') {
+                return "it holds ';' at character " + (i + 1) + ", which would begin another statement";
+            } else if ((c == '-' && next == '-') || (c == '/' && next == '*') || c == '#') {
+                return "it holds a comment at character " + (i + 1);
+            } else if (c == '?') {
+                return "it holds '?' at character " + (i + 1) + ", a parameter the search does not bind";
+            } else if (c == '$') {
+                return "it holds '$' at character " + (i + 1);
+            } else if (c == '\\') {
+                return "it holds a backslash at character " + (i + 1);
+            } else if (c == '(') {
+                depth++;
+            } else if (c == ')') {
+                depth--;
+                if (depth < 0) {
+                    return "the ')' at character " + (i + 1) + " closes a parenthesis it did not open";
+                }
+            }
+        }
+        if (depth != 0) {
+            return depth + " '(' " + (depth == 1 ? "is" : "are") + " not closed";
+        }
+        return null;
+    }
+
+    /** Where the quote opened at {@code at} closes, a doubled quote being one of its characters; -1
+     *  where it does not close. */
+    private static int closing(String s, int at, char quote) {
+        for (int j = at + 1; j < s.length(); j++) {
+            if (s.charAt(j) == quote) {
+                if (j + 1 < s.length() && s.charAt(j + 1) == quote) {
+                    j++;
+                } else {
+                    return j;
+                }
+            }
+        }
+        return -1;
     }
 
     // ---- reading the properties ------------------------------------------------------------

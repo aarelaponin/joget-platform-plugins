@@ -26,6 +26,11 @@ import java.util.function.Supplier;
  * ({@link #seal(String)}): encrypted, and bound to a nonce the platform issued. The service reads
  * settings only by opening that seal, so a page cannot make it search a table or a column of its
  * own choosing. It needs no API definition, API identifier or API key.
+ *
+ * <p>The service takes no statement from a request: {@code _s} is read only by opening the seal, and
+ * the settings it opens are checked again ({@link RecordSearchSettings#fromText(String)}), so a
+ * statement that holds a hash variable or a {@code #} is refused here as at the element (8.3.1). It
+ * reads no property of its own through the platform's hash-variable map.
  */
 public class RecordSearchWebService extends ExtDefaultPlugin implements PluginWebSupport {
 
@@ -51,9 +56,20 @@ public class RecordSearchWebService extends ExtDefaultPlugin implements PluginWe
         }
     }
 
-    /** The platform's own seal: its encryption and its nonces. */
-    static final Seal PLATFORM = (token, nonce) ->
-            SecurityUtil.verifyNonce(nonce, new String[]{NONCE_NAME, token}) ? SecurityUtil.decrypt(token) : null;
+    /**
+     * The platform's own seal: its encryption and its nonces. Where the platform has no nonce
+     * generator it issues an empty nonce and verifies every nonce a request sends
+     * ({@code SecurityUtil.verifyNonce} answers true), and a text it did not encrypt it gives back as
+     * it came ({@code SecurityUtil.decrypt}): what a page sent of its own could not be told from what
+     * this server sealed, and a page could send a table, columns or a statement to search. So there
+     * nothing is opened (8.3.1), and no search is answered.
+     */
+    static final Seal PLATFORM = (token, nonce) -> {
+        if (SecurityUtil.getNonceGenerator() == null) {
+            return null;
+        }
+        return SecurityUtil.verifyNonce(nonce, new String[]{NONCE_NAME, token}) ? SecurityUtil.decrypt(token) : null;
+    };
 
     @Override
     public String getName() {
@@ -62,7 +78,7 @@ public class RecordSearchWebService extends ExtDefaultPlugin implements PluginWe
 
     @Override
     public String getVersion() {
-        return "8.2.0";
+        return "8.3.1";
     }
 
     @Override
@@ -102,7 +118,7 @@ public class RecordSearchWebService extends ExtDefaultPlugin implements PluginWe
         try {
             return new Answer(200, new RecordSearch(s, ds.get()).search(term).toJson());
         } catch (Exception e) {
-            LogUtil.error(CLASS_NAME, e, "The record search failed on " + s.table());
+            LogUtil.error(CLASS_NAME, e, "The record search failed on " + s.record());
             return new Answer(500, error("The search could not be made."));
         }
     }

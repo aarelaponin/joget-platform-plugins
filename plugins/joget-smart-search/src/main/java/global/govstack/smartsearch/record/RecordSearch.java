@@ -21,7 +21,10 @@ import java.util.Map;
  * Where nothing is found, the result carries the settings' words, with what was searched for.
  *
  * <p>The statement is built from the settings' plain names only; what was typed is bound as a
- * parameter, and a wildcard in it is searched for as itself.
+ * parameter, and a wildcard in it is searched for as itself. Where the settings carry a statement in
+ * the record's place (8.3.0), the search reads {@code FROM (<that statement>) r} where it reads the
+ * table's name otherwise: the statement is the element's own property, refused by the settings
+ * unless it is one {@code SELECT}, and nothing typed is ever written into it.
  */
 public final class RecordSearch {
 
@@ -117,8 +120,9 @@ public final class RecordSearch {
         return new Result(new ArrayList<>(), false, "none", s.notFoundWords(term));
     }
 
-    /** The statement for a condition: the columns read, the record, the order, one row more than
-     *  is shown so that more can be said. */
+    /** The statement for a condition: the columns read, the record (the table or view by its name,
+     *  or the settings' statement as {@code (<statement>) r}), the order, one row more than is shown
+     *  so that more can be said. */
     String sql(String condition) {
         LinkedHashSet<String> order = new LinkedHashSet<>();
         for (String c : new String[]{s.fragmentColumn(), s.exactColumn(), s.storeColumn()}) {
@@ -126,7 +130,7 @@ public final class RecordSearch {
                 order.add(c);
             }
         }
-        return "SELECT " + String.join(", ", selected) + " FROM " + s.table() + " WHERE " + condition
+        return "SELECT " + String.join(", ", selected) + " FROM " + s.fromClause() + " WHERE " + condition
                 + " ORDER BY " + String.join(", ", order) + " LIMIT " + (RecordSearchSettings.MAX_ROWS + 1);
     }
 

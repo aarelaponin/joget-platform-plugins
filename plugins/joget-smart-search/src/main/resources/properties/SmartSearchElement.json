@@ -184,6 +184,12 @@
                 "type": "textfield"
             },
             {
+                "name": "recordQuery",
+                "label": "Record (a SELECT statement)",
+                "description": "Instead of a table or view, one SELECT statement whose rows are searched, read as FROM (statement) r; the columns below are its columns. Leave it empty to search the table or view above. A statement that is not one SELECT - a ';', a comment, a '?', a '$', a backslash, a parenthesis or quote left open - is refused and the element says why. The statement is read as it is written in the form's definition and as nothing else: a hash variable (requestParam, form, currentUser or any other, written between two hash signs) is never filled in it, and a statement that holds one, or any hash sign, inside quotes or out, is refused by name. The form must be saved before the statement is searched: the element searches only the statement the stored definition holds. What a person types reaches the search as a bound parameter only; a statement cannot take a request's or a user's value. A SELECT may call a function: what it may call is bounded by the rights of the platform's database user.",
+                "type": "textarea"
+            },
+            {
                 "name": "exactColumn",
                 "label": "Column searched exactly",
                 "description": "The column a value typed is looked for in exactly, such as an identification number, e.g. c_number. Its value is what the field stores, unless Value to Store names another column.",

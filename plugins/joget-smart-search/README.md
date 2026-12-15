@@ -24,7 +24,8 @@ table or a view. Everything it does is set from its own properties, on its prope
 
 | Property | What it sets |
 |---|---|
-| `recordTable` | the table or view searched, e.g. `app_fd_person`; empty means the farmer search, unchanged |
+| `recordTable` | the table or view searched, e.g. `app_fd_person`; empty, with `recordQuery` empty too, means the farmer search, unchanged |
+| `recordQuery` | (8.3.0) one `SELECT` statement searched instead of the table or view, read as `FROM (<statement>) r`; empty means `recordTable` is searched exactly as before. (8.3.1) It is the definition's text as it is written: a hash variable in it is refused, never filled |
 | `exactColumn` | the column what is typed is looked for in exactly (a number), first |
 | `fragmentColumn` | the column a fragment of what is typed is looked for in, case aside (a name), when the exact search finds nothing |
 | `resultColumns` | the result's columns, in order, each with its heading: enough to tell two of the same name apart |
@@ -40,8 +41,64 @@ settings this server sealed when it drew the form (encrypted, and bound to a non
 issued), so no API definition, API identifier or key is needed, and a page cannot make the service
 search a table or column of its own choosing. Table and column names must be plain names; what is
 typed is only ever bound as a parameter, and a `%` or `_` typed is searched for as itself. A result
-shows at most 20 rows and says when there are more. The tests: `mvn test` (the Java, over an
-in-memory database) and `node --test src/test/js/record-search.test.js` (the page's script).
+shows at most 20 rows and says when there are more.
+
+`recordQuery` (8.3.0) lets a form search a view that an application realises in its readers and
+never makes in the database: the statement stands where the view's name stood. It is the element's
+own property, written by whoever builds the form and sealed with the rest, never built from what is
+typed. It is refused, and the element says why, unless it begins with `SELECT` (a `WITH` is
+refused) and holds, outside its quoted strings and names, no `;`, no comment (`--`, `/*`, `#`), no
+`?`, no `$`, no backslash and no `)` it did not open, with every `(` and every quote closed and no
+quoted string or name holding a backslash.
+
+**The statement is the application definition's text, and nothing else (8.3.1).** Joget fills the
+hash variables of an element's property (`#requestParam.x#`, `#form.table.column#`,
+`#currentUser.x#`, any `#prefix.key#`) when the property is first read, with the value as it comes
+and no escaping. A statement read that way would be built from a person's input: with
+`... WHERE c_state = '#requestParam.state#'`, whoever opens the form's address would write the rest
+of the statement. So:
+
+- **Hash variables are refused, by name.** A `recordQuery` that holds a hash variable, inside a
+  quoted string or name or outside, is refused and the element says which one and where (naming it
+  without its hash signs, so that the words drawn on the form hold nothing to fill); so is any
+  other `#` (inside quotes, where one could begin; outside, as the comment it is). No `#` stands in
+  a statement the search runs.
+- **The element never reads the filled text.** It keeps the statement as the platform hands it,
+  before the platform's hash-variable map exists, and reads the statement from there, never through
+  that map. Every other property is read as before, hash variables and all.
+- **Only the statement the stored definition holds is sealed.** Before an element made from a
+  definition seals a statement for its page, it reads the stored definition of the form it stands
+  in (its own text, through no platform reader) and seals the statement only if it stands there,
+  for this element, character for character. This refuses a statement the platform filled before
+  the element was made (Joget fills a whole form's JSON first when it draws a form for a PDF) and
+  one a page supplied (a form drawn from a text that was never saved). A form must therefore be
+  **saved before its statement can be searched**: where an element is drawn outside a stored form,
+  or with a statement the stored form does not hold (the form builder drawing an element alone, a
+  preview of a form not yet saved), it shows the refusal in the search's place. Where the stored
+  definition cannot be read, the statement is refused.
+- **The service takes no statement from a request.** It reads settings only by opening the seal,
+  and checks them again, so a statement with a `#` is refused there as well. The seal is the
+  platform's nonce over the settings text: on a platform that has **no nonce generator** (Joget then
+  verifies every nonce a request sends, and gives back unencrypted text as it came) the service
+  opens nothing and answers no search, of a statement or of a table, since it could not tell a
+  page's own text from this server's. On a platform with a nonce generator and no data encryption
+  the sealed settings cannot be changed by a page but can be read in it.
+
+**What a statement that needs the person's context must do instead.** A person's input reaches a
+search as a **bound parameter only**, and the search binds exactly one: what was typed, compared
+with `exactColumn` or `fragmentColumn`. A statement cannot take a request's parameter, a form's
+value or the current user's name; write a statement that needs none (expose the column and let the
+search's own bound condition filter on it). A search that must be narrowed by who is asking needs a
+second bound parameter, which the element does not offer yet.
+
+**What one `SELECT` can still do is the administrator's.** The refusals keep the statement to one
+`SELECT`; they do not read the functions it calls. A `SELECT` can call a function with effects
+(PostgreSQL: `setval`, `pg_advisory_lock`, `dblink_exec` where installed; MySQL: `GET_LOCK`,
+`SLEEP`), and it can read any table the platform's database user can read. Both are bounded by the
+rights the administrator grants that database user, and by who may edit the application's forms.
+
+The tests: `mvn test` (the Java, over an in-memory database) and
+`node --test src/test/js/record-search.test.js` (the page's script).
 
 ## Project Structure
 

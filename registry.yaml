@@ -1031,7 +1031,7 @@ plugins:
   - id: joget-smart-search
     module: plugins/joget-smart-search
     artifact: global.govstack:joget-smart-search
-    version: 8.2.0                  # 8.1-SNAPSHOT -> 8.2.0 (minor: optional keys added; METHOD-2026-09-28-01)
+    version: 8.3.1                  # 8.3.0 -> 8.3.1 (patch: recordQuery is the definition's text - hash variables refused, the stored definition confirmed; METHOD-2026-11-05-461 version 2, R237; 8.3.0 was never committed). 8.2.0 -> 8.3.0 (minor: optional key recordQuery added; METHOD-2026-11-05-461, R237). 8.1-SNAPSHOT -> 8.2.0 (minor: optional keys added; METHOD-2026-09-28-01)
     category: foundation
     govstack_bb: [Digital Registries]
     tier: P
@@ -1053,6 +1053,29 @@ plugins:
       RecordSearchWebService with the settings the server sealed when it drew the form, so no API
       definition, API id or key is needed. The kit writes every one of them from the model
       (joget-spec-kit tools/project_forms.py, record_search).
+      Since 8.3.0 the record may instead be a statement, `recordQuery`: one SELECT, which the
+      element reads as `FROM (<statement>) r` where it reads the table's or view's name otherwise,
+      so that a form can search a view the model realises in its readers (`views: inline`) and
+      never makes in the database. Where `recordQuery` is empty the element reads `recordTable`
+      exactly as before, and seals the same settings text. The statement comes from the
+      element's properties only, sealed with the rest; it is refused at the element's
+      configuration, by name, unless it begins with SELECT and holds, outside its quoted strings
+      and names, no `;`, comment, `?`, `$` or backslash and no parenthesis it does not close, and
+      no quoted string or name left open or holding a backslash. A statement beginning WITH is
+      refused.
+      Since 8.3.1 the statement is the application definition's text as it is written, and nothing
+      else. Joget fills a property's hash variables (`#requestParam.x#`, `#form.t.c#`,
+      `#currentUser.x#`), unescaped, when the property is first read; the element reads the
+      statement before that and never through the platform's map, refuses by name a statement
+      that holds a hash variable or any `#`, inside quotes or out, and seals a statement only
+      where the stored definition of its form holds it for this element character for character
+      (so a form must be saved before its statement is searched). A person's input reaches the
+      search as a bound parameter only - what was typed; a statement cannot take a request's or
+      a user's value. What a single SELECT may call or read (a function with effects, another
+      table) is bounded by the rights of the platform's database user, the administrator's.
+      RecordSearchWebService opens no settings on a platform that has no nonce generator, where
+      Joget verifies every nonce a request sends: there it answers no search.
+      The kit's pin of 8.3.1 is the kit's own next round (R236).
     registers:
       - global.govstack.smartsearch.element.SmartSearchElement
       - global.govstack.smartsearch.api.SmartSearchApiPlugin
@@ -1063,7 +1086,8 @@ plugins:
       # through the field's props):
       config_keys: [entityLabel, simpleSearch, displayColumns, storeValue, populate, idField,
                     apiEndpoint, apiId, apiKey, nationalIdPattern, nationalIdMinLength,
-                    recordTable, exactColumn, fragmentColumn, resultColumns, locks, notFound]
+                    recordTable, recordQuery, exactColumn, fragmentColumn, resultColumns, locks,
+                    notFound]
       # populate: "srcField:formFieldId,..." — auto-fills sibling form fields on select
       #   (client-side, in selectFarmer->populateFields; the PRE-01/PRE-04 fix). WP-7 adds value-shapes.
       # generic-registry backend knobs (SmartSearchApiPlugin "Generic Registry" section):
