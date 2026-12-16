@@ -103,8 +103,19 @@
          words and a template's content are filled by one function, and a template's field nothing fills is named with
          "not available", never left as the raw {name}. R172's change, built under 1.16.0 after a JAR of that number
          stood, is taken in under this number too. A patch step: no key added, and a configuration reads as before
-         wherever every name it fills is filled. -->
-    <version>1.16.1</version>
+         wherever every name it fills is filled.
+         1.17.0 (METHOD-2026-11-05-485, R249; R230's decision on MT-DM's request 18, UC-DM-12 1a6b): a line judged
+         against the record it refers to. In the condition of a term none(...) or some(...), a comparison
+         <attribute> <eq|ne|gt|lt|ge|le> <ref>.<attribute> sets an attribute of the row against an attribute of the
+         record a reference of the row names, one hop, found through the reference's line of `references` and that
+         record's line of `records` (its row id where the key is empty, else the one record holding the key), as numbers
+         where both are numbers and an empty side as nought; an empty reference, a record not found or found twice, or
+         an ordered comparison of a side that is no number refuses the move by name. MoveRefusal judges it the same way,
+         fills a name {<ref>.<attribute>} of a refusal's words from that record (by the words of a code where `words`
+         names <record>|<ref>.<attribute>), and names the move with "not available" where it is empty; a template's
+         content that names one is filled with "not available", never left as written. A minor step: no key added, and
+         a configuration without such a comparison or such a name reads exactly as before. -->
+    <version>1.17.0</version>
     <packaging>bundle</packaging>
     <name>joget-transition-guard</name>
     <description>Generic config-driven lifecycle transition guard (form post-processor -> StatusManager).</description>

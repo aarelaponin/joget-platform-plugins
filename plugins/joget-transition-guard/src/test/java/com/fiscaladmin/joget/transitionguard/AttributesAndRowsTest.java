@@ -21,6 +21,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 import static org.junit.Assert.*;
+import static org.mockito.AdditionalMatchers.aryEq;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -77,6 +78,18 @@ public class AttributesAndRowsTest {
         {"dcase = this and cost  ge this.amount", "refused"},
         {"dcase = this", "accepted"},
         {"dcase = this and visits ge cap", "accepted"},
+        // R249 (1.17.0; R230's decision on MT-DM's request 18): through a reference of the row, one hop - the action's
+        // reference to its case, `dcase`, the record `references` names (action.dcase>dcase>case_number)
+        {"dcase = this and cost ge dcase.amount", "accepted"},
+        {"dcase = this and note eq dcase.case_number", "accepted"},
+        {"dcase = this and kind gt dcase.amount", "refused"},
+        {"dcase = this and cost ge kind.amount", "refused"},
+        {"dcase = this and cost ge dcase.amount.more", "refused"},
+        {"related: dcase = this and cost ge dcase.amount", "refused"},
+        // N2 of R230's review: `=` compares with the word as written, so the guard reads `dcase.case_number` as a fixed
+        // word, as it always has; the kit refuses the term by name and tells the writer to write `eq` (its verdict
+        // "refused"), so that no configuration it generates holds it
+        {"dcase = this and note = dcase.case_number", "word"},
     };
 
     private FormDataDao dao;
@@ -224,9 +237,20 @@ public class AttributesAndRowsTest {
 
     /** The guard's verdict on a planted term: refused where it cannot be read, or a row cannot be compared as it asks. */
     private String verdict(String cond) {
-        Map<String, String> p = trigger("dcase", "patmin_case", "case_number", "close", "", "action>frmAction>patmin_action");
+        Map<String, String> p = trigger("dcase", "patmin_case", "case_number", "close", "",
+                "action>frmAction>patmin_action\ndcase>frmCase>patmin_case");
+        // R249 (1.17.0): the lines the kit writes for a comparison through the action's reference to its case
+        p.put("references", "action.dcase>dcase>case_number");
+        when(dao.find(eq("frmCase"), eq("patmin_case"), eq("WHERE e.customProperties.case_number = ?1"),
+                aryEq(new Object[]{"DC-1"}), isNull(), eq(Boolean.FALSE), eq(0), eq(2))).thenReturn(set(dcase));
         theRows("frmAction", "patmin_action", row("a1", "dcase", "DC-1", "kind", "visit", "cost", "250.00", "cap", "100",
                 "note", "abc", "visits", "3"));
+        if (cond.contains(" = dcase.")) {
+            // N2: a comparison with `=` reads the word as written, a fixed word of the HQL, never through the reference
+            List<Object> params = new ArrayList<Object>();
+            String hql = TransitionGuard.condition(cond, "DC-1", "2026-11-19", params, new ArrayList<String[]>());
+            return hql != null && params.contains(cond.substring(cond.indexOf(" = dcase.") + 3)) ? "word" : "not a word";
+        }
         if (cond.startsWith("related: ")) {
             p.put("related", "close>action>" + cond.substring(9) + ">kind='contact'");
             String said = guard().writeRelated(p, dao, "dcase", dcase, "c1", "close",
@@ -248,7 +272,7 @@ public class AttributesAndRowsTest {
             if (!v.equals(t[1])) wrong.add(t[0] + ": " + v + ", the table says " + t[1]);
         }
         assertTrue(wrong.toString(), wrong.isEmpty());
-        assertEquals(23, TERMS.length);
+        assertEquals(30, TERMS.length);         // R249: 23 and seven through a reference of the row
     }
 
     // ------------------------------------------------------------------------------------------ the comparison
@@ -394,8 +418,9 @@ public class AttributesAndRowsTest {
         // METHOD-2026-11-05-185 (R99): the bundle's version moved on to 1.15.0
         // METHOD-2026-11-05-215 (R114): and to 1.16.0 with ChainInRelatedLineTest's chains of references
         // METHOD-2026-11-05-349 (R181): and to 1.16.1 with ServerAndPageSayTheSameRefusalTest
-        assertEquals("1.16.1", new TransitionGuard().getVersion());
-        assertEquals("1.16.1", new MoveRefusal().getVersion());
+        // METHOD-2026-11-05-485 (R249): and to 1.17.0 with ALineAgainstTheRecordItRefersToTest
+        assertEquals("1.17.0", new TransitionGuard().getVersion());
+        assertEquals("1.17.0", new MoveRefusal().getVersion());
     }
 
     /**

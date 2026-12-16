@@ -329,8 +329,115 @@ public class ServerAndPageSayTheSameRefusalTest {
         String b = System.getProperty("basedir");
         File base = new File(b != null ? b : System.getProperty("user.dir")).getAbsoluteFile();
         String pom = EveryClassReportsItsBundleVersionTest.pomVersion(new File(base, "pom.xml"));
-        assertEquals("the pom's own version", "1.16.1", pom);
+        // METHOD-2026-11-05-485 (R249): 1.17.0, a line judged against the record it refers to
+        assertEquals("the pom's own version", "1.17.0", pom);
         assertEquals(pom, new TransitionGuard().getVersion());
         assertEquals(pom, new MoveRefusal().getVersion());
+    }
+
+    // ---- 5. R249 (1.17.0): B4's write-off line, the server's words and the page's the same ----------------------------
+
+    /** UC-DM-12 1a6b as MT-DM writes it (R230): no line asks more than the scope line it refers to holds outstanding. */
+    static final String B4_TERM = "none(write_off_line where write_off = this and amount_written_off gt "
+            + "case_scope_line.amount_outstanding)";
+    static final String B4_WORDS = "A line asks {amount_written_off} to be written off where "
+            + "{case_scope_line.amount_outstanding} is outstanding on its liability now. Lower the line, then approve.";
+    /** The two strings the kit's page draws for B4 (joget-spec-kit, tests/test_r249_..., the bar run by node). */
+    static final String B4_SAID = "A line asks 310.00 to be written off where 150.00 is outstanding on its liability "
+            + "now. Lower the line, then approve.";
+    static final String B4_EMPTY = "Approve: not available";
+
+    /** MoveRefusal's properties for `approve` of a write-off, as the kit projects them for B4 (R230's trial, K2). */
+    static Map<String, String> b4() {
+        Map<String, String> p = new HashMap<String, String>();
+        p.put("entity", "write_off");
+        p.put("tableName", "mtcadm_write_off");
+        p.put("statusField", "state");
+        p.put("actionField", "lc_action");
+        p.put("transitions", "approve>approved>>" + B4_TERM + ">");
+        p.put("targetField", "record_key");
+        p.put("targetKeyColumn", "write_off_reference");
+        p.put("targetForm", "recWriteOff");
+        p.put("records", "write_off_line>recWriteOffLine>mtcadm_write_off_line\n"
+                + "debt_case_scope_line>recCaseScopeLine>mtcadm_case_scope_line");
+        p.put("references", "write_off_line.case_scope_line>debt_case_scope_line>");
+        p.put("thisKey", "write_off_reference");
+        p.put("fromState", "submitted");
+        p.put("moveName", "Approve");
+        p.put("refusals", B4_TERM + "|" + B4_WORDS);
+        p.put("firstBy", B4_TERM + "|amount_written_off");
+        return p;
+    }
+
+    /**
+     * WO-2026-019830 with its lines, and the scope lines they refer to, as the database answers: a find in a stated
+     * order returns the rows in the order of that column's stored text (a column of the platform's tables is text),
+     * a find with none in the order the rows were stored. `lines` are (row id, amount asked, scope line's id).
+     */
+    private void b4Rows(String[][] lines, FormRow... scope) {
+        FormRow wo = row("wo-1", "write_off_reference", "WO-2026-019830", "state", "submitted");
+        when(dao.find(eq("recWriteOff"), eq("mtcadm_write_off"), eq("WHERE e.customProperties.write_off_reference = ?1"),
+                aryEq(new Object[]{"WO-2026-019830"}), isNull(), eq(Boolean.FALSE), eq(0), eq(2))).thenReturn(set(wo));
+        final List<FormRow> stored = new ArrayList<FormRow>();
+        for (String[] l : lines)
+            stored.add(row(l[0], "write_off", "WO-2026-019830", "amount_written_off", l[1], "case_scope_line", l[2]));
+        when(dao.find(eq("recWriteOffLine"), eq("mtcadm_write_off_line"), anyString(), any(Object[].class),
+                any(), any(), isNull(), isNull())).thenAnswer(inv -> {
+                    String sort = inv.getArgument(4);
+                    List<FormRow> out = new ArrayList<FormRow>(stored);
+                    if (sort != null) out.sort((a, b) -> String.valueOf(a.getProperty(sort))
+                            .compareTo(String.valueOf(b.getProperty(sort))));
+                    FormRowSet s = new FormRowSet();
+                    s.addAll(out);
+                    return s;
+                });
+        for (FormRow s : scope)
+            when(dao.load("recCaseScopeLine", "mtcadm_case_scope_line", s.getId())).thenReturn(s);
+    }
+
+    @Test
+    public void b4sLineIsRefusedInTheWordsThePageDrawsTheAmountsFilledFromTheRecordTheLineRefersTo() {
+        b4Rows(new String[][]{{"wl-1", "310.00", "sl-1"}}, row("sl-1", "amount_outstanding", "150.00", "tax_type", "VAT"));
+        assertEquals(B4_SAID, refuseB4(b4()));
+    }
+
+    @Test
+    public void b4sLineWhoseOutstandingAmountIsEmptyIsRefusedAsTheMovesNameWithNotAvailable() {
+        // the empty amount reads as nought, so the line breaks the term; the words cannot be said whole
+        b4Rows(new String[][]{{"wl-1", "310.00", "sl-1"}}, row("sl-1", "amount_outstanding", "", "tax_type", "VAT"));
+        assertEquals(B4_EMPTY, refuseB4(b4()));
+    }
+
+    @Test
+    public void b4sLineLoweredToWhatIsOutstandingIsNotRefused() {
+        b4Rows(new String[][]{{"wl-1", "150.00", "sl-1"}}, row("sl-1", "amount_outstanding", "150.00", "tax_type", "VAT"));
+        assertNull(refuseB4(b4()));
+    }
+
+    @Test
+    public void ofTwoBreakingLinesTheFirstInTextOrderIsNamedNeverTheFirstAsANumber() {
+        // N3 of R230's review: two lines over, stored 310.00 first; the server asks the rows by amount_written_off, and
+        // the column's text puts "1850.00" before "310.00" - the page's query that shows the line reads that order too
+        b4Rows(new String[][]{{"wl-1", "310.00", "sl-1"}, {"wl-2", "1850.00", "sl-2"}},
+                row("sl-1", "amount_outstanding", "150.00"), row("sl-2", "amount_outstanding", "1350.00"));
+        assertEquals("A line asks 1850.00 to be written off where 1350.00 is outstanding on its liability now. Lower "
+                + "the line, then approve.", refuseB4(b4()));
+        // with no stated order, the first stored that breaks the term: the order the kit's firstBy exists to fix
+        Map<String, String> unordered = b4();
+        unordered.remove("firstBy");
+        assertEquals(B4_SAID, refuseB4(unordered));
+    }
+
+    @Test
+    public void aCodeOfTheRecordTheLineRefersToIsSaidByItsWords() {
+        Map<String, String> p = b4();
+        p.put("refusals", B4_TERM + "|The line of {case_scope_line.tax_type} asks {amount_written_off}");
+        p.put("words", "write_off_line|case_scope_line.tax_type|=|VAT=Value%20added%20tax&CIT=Corporate%20income%20tax");
+        b4Rows(new String[][]{{"wl-1", "310.00", "sl-1"}}, row("sl-1", "amount_outstanding", "150.00", "tax_type", "VAT"));
+        assertEquals("The line of Value added tax asks 310.00", refuseB4(p));
+    }
+
+    private String refuseB4(Map<String, String> p) {
+        return new MoveRefusal().refuse(p, dao, "anna", "WO-2026-019830", "");
     }
 }

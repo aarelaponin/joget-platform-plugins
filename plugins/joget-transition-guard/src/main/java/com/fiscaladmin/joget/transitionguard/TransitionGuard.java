@@ -162,7 +162,8 @@ import com.fiscaladmin.joget.statusmanager.StatusManager;
  * followed by a notify line
  * <br>records format, one line each: {@code entity>form>table}
  * <br>related format, one line each: {@code action>entity>condition>column=moment|today|'word',...}
- * <br>references format, one line each (1.16.0): {@code entity.attribute>entity it names>its key, or empty for the row id}
+ * <br>references format, one line each (1.16.0): {@code entity.attribute>entity it names>its key, or empty for the row id};
+ * from 1.17.0 read too by a condition's comparison through a reference of the row ({@link #PAIR_REF})
  * <br>templates format, one line: {@code form>table>nameColumn>contentColumn} (1.8.0), or, for templates kept
  * in versions, {@code form>table>nameColumn>contentColumn>fromColumn>toColumn}, {@code toColumn} possibly empty
  * <br>a source is {@code record}, {@code attr:<attribute of the record moved>}, {@code moment},
@@ -272,7 +273,7 @@ public class TransitionGuard extends DefaultApplicationPlugin {
     }
 
     public String getName() { return "Lifecycle Transition Guard"; }
-    public String getVersion() { return "1.16.1"; }
+    public String getVersion() { return "1.17.0"; }
     public String getDescription() { return "Drives StatusManager transitions from a form action (generated from the L1 model)."; }
     public String getLabel() { return "Lifecycle Transition Guard"; }
     public String getClassName() { return getClass().getName(); }
@@ -503,8 +504,16 @@ public class TransitionGuard extends DefaultApplicationPlugin {
 
     /** A column name the guard puts in a condition: letters, digits and the underscore only. */
     private static final Pattern COLUMN = Pattern.compile("[A-Za-z0-9_]+");
-    /** A merge field of a template's content (1.8.0): {@code {name}}. */
-    private static final Pattern MERGE = Pattern.compile("\\{([A-Za-z0-9_]+)\\}");
+    /**
+     * A merge field of a template's content (1.8.0): {@code {name}}; and a name of a refusal's words, which the same
+     * filling fills ({@link #fillNames}). From 1.17.0 (R249, R230's decision on MT-DM's request 18) a name of one or two
+     * parts, {@code {name}} or {@code {<ref>.<attribute>}}: the same expression as the kit's
+     * {@code shown_values.PLACEHOLDER} (tools/shown_values.py) and the act bar's (tools/acts.py). A refusal fills a
+     * name of two parts from the record the breaking row's reference names ({@link MoveRefusal#filledWhole}); nothing
+     * of a template's content fills one, so it is named with "not available" ({@link #namedNotAvailable}), never left
+     * as written. Until 1.16.1 such a name was not read at all, and a template or a refusal said it as written.
+     */
+    static final Pattern MERGE = Pattern.compile("\\{([A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)?)\\}");
 
     /**
      * The template row named {@code name}, read where {@code templates} says
@@ -990,6 +999,26 @@ public class TransitionGuard extends DefaultApplicationPlugin {
     static final Pattern PAIR = Pattern.compile("^([a-z][a-z0-9_]*) (eq|ne|gt|lt|ge|le) (this\\.)?([a-z][a-z0-9_]*)$");
 
     /**
+     * A comparison of an attribute of the row with an attribute of the record a reference of the row names, one hop
+     * (1.17.0; R249, R230's decision on MT-DM's request 18, UC-DM-12 1a6b): {@code <attribute> <op> <ref>.<attribute>},
+     * group 1 the attribute of the other record's row, 2 the operator, 3 the reference of that row, 4 the attribute of
+     * the record it names - a write-off line's amount against the outstanding amount of the scope line it refers to.
+     * The same expression as the kit's {@code _PAIR_REF} (tools/project_forms.py); {@code this.} is {@link #PAIR}'s,
+     * read before it, never a reference. Kept among the condition's comparisons as
+     * {@code [attribute, operator, REF_MARK + ref, attribute]} and judged on each row by {@link #meets}: the record
+     * is found through the reference's line of {@code references} and that record's line of {@code records} - by its
+     * row id where the line's key is empty, else as the one record holding the key - once for each record a judgement
+     * names. An empty reference, a record not found or found twice, a reference or a record the guard is not told of,
+     * and an ordered comparison of a side that is no number cannot be judged, and refuse the move by name (fail
+     * closed). A condition without such a comparison is read exactly as before.
+     */
+    static final Pattern PAIR_REF = Pattern.compile(
+            "^([a-z][a-z0-9_]*) (eq|ne|gt|lt|ge|le) ([a-z][a-z0-9_]*)\\.([a-z][a-z0-9_]*)$");
+
+    /** The mark of a comparison through a reference of the row among a condition's comparisons (1.17.0). */
+    static final String REF_MARK = "@";
+
+    /**
      * A number as the grammar writes one (1.14.0; METHOD-2026-11-05-145, R80): an optional minus, digits, and a decimal
      * part. The same expression as the kit's {@code _NUMERAL} (tools/project_forms.py); {@code 1e3}, {@code .5} and
      * {@code 1,000} are words.
@@ -1088,11 +1117,12 @@ public class TransitionGuard extends DefaultApplicationPlugin {
                 FormRowSet rows = dao.find(place[0], place[1], cond, params.toArray(), null, null, null, null);
                 if (rows == null) return "guard '" + term + "' could not be counted";
                 long k = 0L;
+                Referred refs = new Referred(properties, dao, other);   // 1.17.0: the records the rows refer to
                 for (FormRow r : rows) {
-                    Boolean ok = meets(pairs, r, row);
+                    Boolean ok = meets(pairs, r, row, refs);
                     if (ok == null)
                         return "guard '" + term + "': a row of " + other + " cannot be compared as the term asks ("
-                                + unread(pairs, r, row) + ")";
+                                + unread(pairs, r, row, refs) + ")";
                     if (ok) k++;
                 }
                 n = k;
@@ -1327,8 +1357,13 @@ public class TransitionGuard extends DefaultApplicationPlugin {
                     continue;
                 }
                 Matcher q = pairs == null ? null : PAIR.matcher(part);
-                if (q == null || !q.matches()) return null;
-                pairs.add(new String[]{q.group(1), q.group(2), q.group(3) == null ? "" : q.group(3), q.group(4)});
+                if (q != null && q.matches()) {
+                    pairs.add(new String[]{q.group(1), q.group(2), q.group(3) == null ? "" : q.group(3), q.group(4)});
+                    continue;
+                }
+                Matcher r = pairs == null ? null : PAIR_REF.matcher(part);  // 1.17.0: through a reference of the row
+                if (r == null || !r.matches() || "this".equals(r.group(3))) return null;
+                pairs.add(new String[]{r.group(1), r.group(2), REF_MARK + r.group(3), r.group(4)});
                 continue;
             }
             String col = "e.customProperties." + m.group(1);
@@ -1371,9 +1406,26 @@ public class TransitionGuard extends DefaultApplicationPlugin {
      * {@code false}, or null where one cannot be read ({@link #compare}).
      */
     static Boolean meets(List<String[]> pairs, FormRow other, FormRow moved) {
+        return meets(pairs, other, moved, null);
+    }
+
+    /**
+     * {@link #meets}, with {@code refs} the reader of the records the rows refer to (1.17.0): a comparison through a
+     * reference of the row ({@link #PAIR_REF}) is judged against the attribute of the record the row's reference names,
+     * read by {@code refs}; where {@code refs} is null, or the record cannot be read, the row cannot be judged (null).
+     * A comparison of an earlier kind is judged exactly as before.
+     */
+    static Boolean meets(List<String[]> pairs, FormRow other, FormRow moved, Referred refs) {
         for (String[] p : pairs) {
-            Boolean ok = AMOUNT_MARK.equals(p[2]) ? amount(side(other, p[0]), p[1], p[3])      // 1.14.0
-                    : compare(side(other, p[0]), p[1], side(p[2].isEmpty() ? other : moved, p[3]));
+            Boolean ok;
+            if (AMOUNT_MARK.equals(p[2])) {
+                ok = amount(side(other, p[0]), p[1], p[3]);                                     // 1.14.0
+            } else if (p[2].startsWith(REF_MARK)) {                                             // 1.17.0
+                FormRow to = refs == null ? null : refs.of(other, p[2].substring(REF_MARK.length()));
+                ok = to == null ? null : compare(side(other, p[0]), p[1], side(to, p[3]));
+            } else {
+                ok = compare(side(other, p[0]), p[1], side(p[2].isEmpty() ? other : moved, p[3]));
+            }
             if (ok == null) return null;
             if (!ok) return false;
         }
@@ -1382,10 +1434,29 @@ public class TransitionGuard extends DefaultApplicationPlugin {
 
     /** The first comparison of two attributes a row cannot be judged by, as written with its values (1.13.0). */
     static String unread(List<String[]> pairs, FormRow other, FormRow moved) {
+        return unread(pairs, other, moved, null);
+    }
+
+    /**
+     * {@link #unread}, with {@code refs} (1.17.0): of a comparison through a reference of the row, the comparison as
+     * written with the row's value, and either why the record it refers to cannot be read or the value read of it.
+     */
+    static String unread(List<String[]> pairs, FormRow other, FormRow moved, Referred refs) {
         for (String[] p : pairs) {
             if (AMOUNT_MARK.equals(p[2])) {                         // 1.14.0: an attribute and a number
                 String v = side(other, p[0]);
                 if (amount(v, p[1], p[3]) == null) return p[0] + " '" + v + "' " + p[1] + " " + p[3] + ", no number";
+                continue;
+            }
+            if (p[2].startsWith(REF_MARK)) {                        // 1.17.0: through a reference of the row
+                String ref = p[2].substring(REF_MARK.length());
+                String a = side(other, p[0]);
+                String said = p[0] + " '" + a + "' " + p[1] + " " + ref + "." + p[3];
+                FormRow to = refs == null ? null : refs.of(other, ref);
+                if (to == null)
+                    return said + ": " + (refs == null ? "no record is read through a reference here" : refs.why(other, ref));
+                String b = side(to, p[3]);
+                if (compare(a, p[1], b) == null) return said + " '" + b + "'";
                 continue;
             }
             String a = side(other, p[0]), b = side(p[2].isEmpty() ? other : moved, p[3]);
@@ -1393,6 +1464,95 @@ public class TransitionGuard extends DefaultApplicationPlugin {
                 return p[0] + " '" + a + "' " + p[1] + " " + p[2] + p[3] + " '" + b + "'";
         }
         return "";
+    }
+
+    /**
+     * The records the rows of a judgement refer to (1.17.0; R249, R230's decision on MT-DM's request 18): for a row of
+     * {@code entity} and a reference of it, the one record the reference names ({@link #referredRecord}), read once for
+     * each record one judgement names and kept for that judgement alone - so that a record changed between two
+     * judgements is read as it then stands. What could not be read is kept with why ({@link #why}).
+     */
+    static final class Referred {
+        private final Map properties;
+        private final FormDataDao dao;
+        private final String entity;
+        private final Map<String, FormRow> found = new HashMap<String, FormRow>();
+        private final Map<String, String> failed = new HashMap<String, String>();
+
+        Referred(Map properties, FormDataDao dao, String entity) {
+            this.properties = properties;
+            this.dao = dao;
+            this.entity = entity;
+        }
+
+        /** The record {@code row}'s reference {@code ref} names, or null where it cannot be read. */
+        FormRow of(FormRow row, String ref) {
+            String k = ref + "\n" + side(row, ref);
+            if (found.containsKey(k)) return found.get(k);
+            if (failed.containsKey(k)) return null;
+            String[] why = new String[1];
+            FormRow r = referredRecord(properties, dao, entity, row, ref, why);
+            if (r != null) found.put(k, r);
+            else failed.put(k, why[0]);
+            return r;
+        }
+
+        /** Why the record {@code row}'s reference {@code ref} names could not be read, or null. */
+        String why(FormRow row, String ref) {
+            return failed.get(ref + "\n" + side(row, ref));
+        }
+    }
+
+    /**
+     * The one record a reference of a row names (1.17.0), read as a chain's hop is ({@link #readChain}): the
+     * reference's line of {@code references} gives the entity it names and its key, that entity's line of
+     * {@code records} where it is kept; the record is the one whose row id is the reference's value where the key is
+     * empty, else the one record holding the value in its key column - never none or two. Null where it is not read,
+     * with why in {@code why[0]}, in words that name the row's reference: a reference or a record the guard is not told
+     * of, an empty reference, no record or more than one, or a record that could not be read. Nothing is written.
+     */
+    static FormRow referredRecord(Map properties, FormDataDao dao, String entity, FormRow row, String ref,
+                                  String[] why) {
+        String at = entity + "." + ref;
+        String[] named = reference(properties, entity, ref);
+        if (named == null) {
+            why[0] = "the guard is not told what record " + at + " names (references)";
+            return null;
+        }
+        String[] place = record(properties, named[0]);
+        if (place == null) {
+            why[0] = "the guard is not told where '" + named[0] + "' is kept (records)";
+            return null;
+        }
+        String v = side(row, ref);
+        if (v.isEmpty()) {
+            why[0] = "the " + entity + " row's " + ref + " is empty, so it names no " + named[0] + " record";
+            return null;
+        }
+        FormRowSet got;
+        try {
+            if (named[1].isEmpty() || "id".equals(named[1])) {
+                FormRow r = dao == null ? null : dao.load(place[0], place[1], v);
+                got = new FormRowSet();
+                if (r != null) got.add(r);
+            } else {
+                got = dao == null ? null : dao.find(place[0], place[1], "WHERE e.customProperties." + named[1] + " = ?1",
+                        new Object[]{v}, null, Boolean.FALSE, 0, 2);
+            }
+        } catch (Exception e) {
+            LogUtil.error(CN, e, at + ": the " + named[0] + " record '" + v + "' could not be read");
+            why[0] = at + " names the " + named[0] + " record '" + v + "', which could not be read: " + e.getMessage();
+            return null;
+        }
+        if (got == null || got.isEmpty()) {
+            why[0] = at + " names the " + named[0] + " record '" + v + "', and none is found";
+            return null;
+        }
+        if (got.size() > 1) {
+            why[0] = at + " names the " + named[0] + " record '" + v + "', and more than one is found";
+            return null;
+        }
+        return got.get(0);
     }
 
     private static String side(FormRow r, String attr) { return r == null ? "" : nz(r.getProperty(attr)).trim(); }

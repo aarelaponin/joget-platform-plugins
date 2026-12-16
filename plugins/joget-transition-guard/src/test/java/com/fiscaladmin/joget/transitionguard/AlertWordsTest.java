@@ -131,6 +131,19 @@ public class AlertWordsTest {
     }
 
     @Test
+    public void aMergeFieldReadThroughAReferenceIsNamedWithNotAvailableInTheseWords() {
+        // R249 (1.17.0; N2 of R230's review): the one filling reads a name of two parts, {<ref>.<attribute>}, as a
+        // refusal's words may name one; nothing of a template's content fills it, so it is named with "not available"
+        // in exactly these words - never left as written, as 1.16.1 left it (its pattern read no dotted name)
+        template("case_closed", "tpl-0007", "Case {case_number}: {case_scope_line.amount_outstanding} outstanding");
+        Map<String, String> p = trigger();
+        p.put("notify", NOTIFY);
+        new TransitionGuard().run(p, dao, cfg, sm, u -> Arrays.asList("officer"), "anna");
+        assertEquals("Case DC-000001: case scope line.amount outstanding: not available outstanding",
+                alert().getProperty("summary"));
+    }
+
+    @Test
     public void aTemplateNotFoundWritesItsNameAndNoKeyAndSaysSo() {
         Map<String, String> p = trigger();
         p.put("notify", NOTIFY);

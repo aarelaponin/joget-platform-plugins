@@ -233,4 +233,29 @@ public class RefusalNeverLosesItsSubjectTest {
         assertEquals("Cannot close: web has not confirmed the amount",
                 MoveRefusal.filledWhole(SUBJECT, row("r", "channel", "web"), MoveRefusal.THIS, null, null));
     }
+
+    @Test
+    public void aNameReadThroughAReferenceThatIsEmptyGivesTheMovesNameNotAvailableNeverAHole() {
+        // R249 (1.17.0): {<ref>.<attribute>} of a row's words, filled from the record the row's reference names; where
+        // that record leaves it empty, cannot be read, or the row names none, the words are not said whole
+        Map<String, String> p = new HashMap<String, String>();
+        p.put("records", "write_off_line>recWriteOffLine>mtcadm_write_off_line\n"
+                + "debt_case_scope_line>recCaseScopeLine>mtcadm_case_scope_line");
+        p.put("references", "write_off_line.case_scope_line>debt_case_scope_line>");
+        String words = "A line asks {amount_written_off} where {case_scope_line.amount_outstanding} is outstanding";
+        when(dao.load("recCaseScopeLine", "mtcadm_case_scope_line", "sl-1"))
+                .thenReturn(row("sl-1", "amount_outstanding", "150.00"));
+        when(dao.load("recCaseScopeLine", "mtcadm_case_scope_line", "sl-2"))
+                .thenReturn(row("sl-2", "amount_outstanding", ""));
+        assertEquals("A line asks 310.00 where 150.00 is outstanding", MoveRefusal.filledWhole(words,
+                row("l1", "amount_written_off", "310.00", "case_scope_line", "sl-1"), "write_off_line", null, dao, p));
+        for (FormRow line : new FormRow[]{row("l2", "amount_written_off", "310.00", "case_scope_line", "sl-2"),
+                row("l3", "amount_written_off", "310.00", "case_scope_line", "sl-gone"),
+                row("l4", "amount_written_off", "310.00", "case_scope_line", "")})
+            assertNull(line.getId(), MoveRefusal.filledWhole(words, line, "write_off_line", null, dao, p));
+        p.put("moveName", "Approve");
+        assertEquals("Approve: not available", MoveRefusal.wholeOrNotAvailable(words,
+                row("l2", "amount_written_off", "310.00", "case_scope_line", "sl-2"), "write_off_line", null, dao, p,
+                "approve"));
+    }
 }
